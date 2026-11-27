@@ -62,6 +62,10 @@ metrics:
   # values-staging.yaml).
   port: 8000
   path: /metrics
+  # PodMonitor needs the prometheus-operator CRDs; off by default.
+  podMonitor:
+    enabled: false
+    interval: 30s
 
 service:
   type: ClusterIP
@@ -237,3 +241,10 @@ extraAnnotations: {}
 retentionPolicy:
   enabled: false
   configMap: dodo-retention-policy
+
+# P0.1: PDB. Disabled by default — ai-core runs 1 replica (singleton monitors
+# without leader election), so minAvailable 1 would block every node drain.
+# Enable together with replicaCount >= 2 once monitors are lock-safe.
+pdb:
+  enabled: false
+  minAvailable: 1

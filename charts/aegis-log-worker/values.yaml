@@ -52,6 +52,10 @@ metrics:
   enabled: true
   port: 9090
   path: /metrics
+  # PodMonitor needs the prometheus-operator CRDs; off by default.
+  podMonitor:
+    enabled: false
+    interval: 30s
 
 service:
   type: ClusterIP
@@ -98,3 +102,16 @@ aegis:
 retentionPolicy:
   enabled: false
   configMap: dodo-retention-policy
+
+# P0.1: keep >=1 pod during voluntary disruptions (drain/upgrade).
+# Requires replicaCount >= 2, otherwise node drains block.
+pdb:
+  enabled: true
+  minAvailable: 1
+
+# P0.1: platform PrometheusRule (consumer lag, dead-letters, CH write errors,
+# workload without ready replicas). Needs prometheus-operator CRDs.
+prometheusRule:
+  enabled: false
+  namespace: ""
+  lagThreshold: 10000
