@@ -1,0 +1,52 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- $ns := .Values.prometheusRule.namespace | default .Release.Namespace }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: aegis-platform-reliability
+  labels:
+    {{- include "aegis.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: aegis-platform.rules
+      rules:
+        - alert: AegisWorkerConsumerLagHigh
+          expr: max by (namespace, pod, topic) (worker_consumer_lag{namespace="{{ $ns }}"}) > {{ .Values.prometheusRule.lagThreshold }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{ $labels.pod }}" }} lag {{ "{{ $value }}" }} on {{ "{{ $labels.topic }}" }}"
+        - alert: AegisWorkerDeadLetters
+          expr: sum by (namespace, pod, topic, reason) (increase(worker_messages_dead_lettered_total{namespace="{{ $ns }}"}[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{ $labels.pod }}" }} dead-lettered messages ({{ "{{ $labels.reason }}" }})"
+        - alert: AegisKafkaDLQPublishFailed
+          expr: sum by (namespace, pod, topic) (increase(worker_kafka_messages_processed_total{namespace="{{ $ns }}",status="dlq_failed"}[15m])) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ "{{ $labels.pod }}" }} lost messages: DLQ publish failed"
+        - alert: AegisClickHouseWriteErrors
+          expr: sum by (namespace, pod) (rate(clickhouse_write_errors_total{namespace="{{ $ns }}"}[5m])) > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ "{{ $labels.pod }}" }} failing ClickHouse writes"
+        - alert: AegisCriticalWorkloadDown
+          expr: kube_deployment_status_replicas_available{namespace="{{ $ns }}",deployment=~"aegis-(ingestor|query-api|log-worker|alerts|ai-core|health-monitor)"} < 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ "{{ $labels.deployment }}" }} has no available replicas"
+        - alert: AegisPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="{{ $ns }}",pod=~"aegis-.*"}[30m]) > 2
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{ $labels.pod }}" }} restarted {{ "{{ $value }}" }}x in 30m"
+{{- end }}
