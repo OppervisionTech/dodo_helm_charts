@@ -29,6 +29,10 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "aegis.serviceAccountName" . }}
+      {{- if and .Values.serviceAccount.create .Values.agent.collectors.kubernetes }}
+      # The kubernetes collector reads the cluster API with this token.
+      automountServiceAccountToken: true
+      {{- end }}
       {{- if .Values.agent.privileged }}
       securityContext:
         runAsUser: 0
@@ -108,6 +112,11 @@ spec:
               mountPath: /etc/aegis/tls
               readOnly: true
             {{- end }}
+            {{- if .Values.enrollmentCA.secretName }}
+            - name: enrollment-ca
+              mountPath: /etc/aegis-enrollment-ca
+              readOnly: true
+            {{- end }}
           env:
             - name: NODE_NAME
               valueFrom:
@@ -127,6 +136,10 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.apiKey.secretName }}
                   key: {{ .Values.apiKey.secretKey | default "api-key" }}
+            {{- end }}
+            {{- if .Values.enrollmentCA.secretName }}
+            - name: DODO_ENROLLMENT_CA_FILE
+              value: /etc/aegis-enrollment-ca/ca.crt
             {{- end }}
             {{- if .Values.workflows.allowScripts }}
             # Lets DoDo workflows run bash/python/node scripts as Jobs in this
@@ -186,4 +199,12 @@ spec:
         - name: tls
           secret:
             secretName: {{ .Values.tls.secretName }}
+        {{- end }}
+        {{- if .Values.enrollmentCA.secretName }}
+        - name: enrollment-ca
+          secret:
+            secretName: {{ .Values.enrollmentCA.secretName }}
+            items:
+              - key: {{ .Values.enrollmentCA.secretKey | default "ca.crt" }}
+                path: ca.crt
         {{- end }}
