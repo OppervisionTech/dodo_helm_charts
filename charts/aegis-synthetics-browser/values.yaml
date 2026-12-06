@@ -1,0 +1,88 @@
+nameOverride: ""
+fullnameOverride: ""
+component: synthetics-browser
+gitSha: ""
+
+image:
+  repository: ghcr.io/oppervisiontech/aegis-synthetics-browser
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+# Chromium needs memory; checks run one at a time per pod.
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+health:
+  type: http
+  liveness:
+    path: /healthz
+    port: http
+    initialDelay: 15
+    period: 20
+    timeout: 5
+    failureThreshold: 3
+  readiness:
+    path: /healthz
+    port: http
+    initialDelay: 5
+    period: 10
+    timeout: 3
+    failureThreshold: 3
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# pwuser of the Playwright image
+podSecurityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+
+containerSecurityContext:
+  readOnlyRootFilesystem: false
+
+metrics:
+  enabled: false
+  port: 8090
+  path: /metrics
+
+service:
+  type: ClusterIP
+  port: 8090
+
+runner:
+  port: 8090
+  # Secret with the shared token dodo_ai_core presents (DODO_SYNTHETICS_BROWSER_TOKEN).
+  tokenSecretName: "synthetics-browser-token"
+  tokenSecretKey: "token"
+  # NEVER true outside a dev cluster: lets checks reach private addresses.
+  allowPrivateTargets: false
+
+# The runner opens customer-supplied URLs: it may only talk to the public
+# internet (80/443) and DNS, never to cluster or private ranges, and only
+# dodo_ai_core may call it.
+networkPolicy:
+  enabled: true
+  aiCoreSelector:
+    app.kubernetes.io/name: aegis-ai-core
+  publicPorts: [80, 443]
+  privateRanges:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+
+tolerations: []
+nodeSelector: {}
+extraAnnotations: {}

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: aegis-synthetics-browser
+description: DoDo Synthetics browser runner — executes declarative browser checks (Playwright) for dodo_ai_core
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: aegis-library
+    version: "0.1.0"
+    repository: "file://../_library"
