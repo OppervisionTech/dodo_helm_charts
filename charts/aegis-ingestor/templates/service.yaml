@@ -17,6 +17,12 @@ spec:
       protocol: TCP
       name: enrollment
     {{- end }}
+    {{- if .Values.rum.enabled }}
+    - port: {{ .Values.rum.port }}
+      targetPort: rum
+      protocol: TCP
+      name: rum
+    {{- end }}
     - port: {{ .Values.health.liveness.port }}
       targetPort: health
       protocol: TCP
