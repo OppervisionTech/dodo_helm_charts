@@ -97,6 +97,13 @@ apiKey:
   secretName: ""
   secretKey: "api-key"
 
+# Private CA for the enrollment endpoint (installs behind an internal CA).
+# A pre-created Secret with the CA certificate only, never its key. Added to
+# the public roots; needs an agent with DODO_ENROLLMENT_CA_FILE support.
+enrollmentCA:
+  secretName: ""
+  secretKey: "ca.crt"
+
 # DoDo custom workflows: allow script steps (bash/python/node) to run as
 # ephemeral Jobs created through this agent. Off by default. Each script is
 # checked against the sha256 recorded when the workflow was saved. Jobs need
