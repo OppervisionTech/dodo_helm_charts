@@ -117,6 +117,15 @@ enrollment:
   # routes until this is set.
   jwtSecretName: "aegis-agent-jwt"
 
+# Browser telemetry (RUM, POST /v1/rum/traces). Off by default: also needs a
+# Kong route with CORS for the customers' origins, and RUM_ENABLED on the
+# portal-bff. Authenticated by the app's public key plus the request Origin.
+rum:
+  enabled: false
+  port: 8083
+  # portal-bff endpoint that resolves a public key to its app and origins.
+  verifyURL: "http://aegis-portal-bff:8081/api/rum/verify"
+
 # Per-org plan limits (see dodo_ingestor internal/entitlements). Needs the
 # portal-bff internal URL and the shared PORTAL_INTERNAL_SERVICE_KEY.
 planLimits:
@@ -137,6 +146,9 @@ networkPolicy:
     - ports:
         - protocol: TCP
           port: 8082  # enrollment
+    - ports:
+        - protocol: TCP
+          port: 8083  # RUM (only reachable when rum.enabled)
     - ports:
         - protocol: TCP
           port: 8080  # healthz, exposto via Kong pro monitor externo de uptime

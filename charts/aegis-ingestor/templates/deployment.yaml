@@ -61,6 +61,11 @@ spec:
               containerPort: {{ .Values.enrollment.port }}
               protocol: TCP
             {{- end }}
+            {{- if .Values.rum.enabled }}
+            - name: rum
+              containerPort: {{ .Values.rum.port }}
+              protocol: TCP
+            {{- end }}
           {{- include "aegis.healthCheck" . | nindent 10 }}
           {{- include "aegis.resourceLimits" . | nindent 10 }}
           {{- include "aegis.containerSecurityContext" . | nindent 10 }}
@@ -79,6 +84,12 @@ spec:
               value: {{ .Values.aegis.ingestorAddr | quote }}
             - name: AEGIS_ENVIRONMENT
               value: {{ .Values.aegis.environment | quote }}
+            {{- end }}
+            {{- if .Values.rum.enabled }}
+            - name: INGESTOR_RUM_PORT
+              value: {{ .Values.rum.port | quote }}
+            - name: INGESTOR_RUM_VERIFY_URL
+              value: {{ .Values.rum.verifyURL | quote }}
             {{- end }}
             {{- if .Values.enrollment.enabled }}
             - name: INGESTOR_ENROLLMENT_PORT
