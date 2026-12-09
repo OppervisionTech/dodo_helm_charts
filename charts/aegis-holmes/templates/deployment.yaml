@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "aegis.fullname" . }}
+  labels:
+    {{- include "aegis.labels" . | nindent 4 }}
+  annotations:
+    {{- include "aegis.annotations" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "aegis.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aegis.labels" . | nindent 8 }}
+      annotations:
+        {{- include "aegis.prometheusAnnotations" . | nindent 8 }}
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "aegis.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "aegis.podSecurityContext" . | nindent 6 }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: holmes
+          {{- include "aegis.image" . | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          {{- include "aegis.healthCheck" . | nindent 10 }}
+          {{- include "aegis.resourceLimits" . | nindent 10 }}
+          {{- include "aegis.containerSecurityContext" . | nindent 10 }}
+          env:
+            {{- include "aegis.dbCredsEnv" (dict "components" (list "pg" "tsdb" "clickhouse")) | nindent 12 }}
+            - name: DODO_HOLMES_POSTGRES_DSN
+              value: "postgresql://dodo_app:$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/dodo_cmdb?sslmode=disable"
+            - name: DODO_HOLMES_TIMESCALE_DSN
+              value: "postgresql://dodo_app:$(TSDB_PASSWORD)@$(TSDB_HOST):$(TSDB_PORT)/dodo_metrics?sslmode=disable"
+            - name: DODO_HOLMES_CLICKHOUSE_HOST
+              value: "$(CLICKHOUSE_HOST)"
+            - name: DODO_HOLMES_CLICKHOUSE_PORT
+              value: "$(CLICKHOUSE_HTTP_PORT)"
+            - name: DODO_HOLMES_CLICKHOUSE_USER
+              value: "$(CLICKHOUSE_USERNAME)"
+            - name: DODO_HOLMES_CLICKHOUSE_PASSWORD
+              value: "$(CLICKHOUSE_PASSWORD)"
+          envFrom:
+            - configMapRef:
+                name: {{ include "aegis.fullname" . }}
+            {{- if .Values.secrets.appCredentials }}
+            - secretRef:
+                name: {{ .Values.secrets.appCredentials }}
+            {{- end }}
+            {{- if .Values.secrets.credentials }}
+            - secretRef:
+                name: {{ .Values.secrets.credentials }}
+            {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

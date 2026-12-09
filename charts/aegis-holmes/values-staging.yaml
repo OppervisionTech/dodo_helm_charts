@@ -1,0 +1,21 @@
+# aegis-holmes — Staging values. Disabled by default; enabling it is a deliberate step.
+image:
+  repository: ghcr.io/oppervisiontech/dodo_holmes
+  tag: "latest"
+  pullPolicy: Always
+
+imagePullSecrets:
+  - name: ghcr-pull
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 300m
+    memory: 384Mi   # staging nodes are ~90% memory: keep it small
+
+env:
+  DODO_HOLMES_ENABLED: "false"
