@@ -1,0 +1,101 @@
+nameOverride: ""
+fullnameOverride: ""
+component: holmes
+gitSha: ""
+
+image:
+  repository: ghcr.io/oppervisiontech/aegis-holmes
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 192Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+health:
+  type: http
+  liveness:
+    path: /healthz
+    port: http
+    initialDelay: 10
+    period: 20
+    timeout: 5
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    port: http
+    initialDelay: 5
+    period: 10
+    timeout: 3
+    failureThreshold: 3
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext:
+  runAsUser: 65534
+  runAsGroup: 65534
+  fsGroup: 65534
+
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+metrics:
+  enabled: false
+  port: 8000
+  path: /metrics
+  podMonitor:
+    enabled: false
+    interval: 30s
+
+service:
+  type: ClusterIP
+  port: 8000
+
+# DodoHolmes is OFF until DODO_HOLMES_ENABLED=true (nothing runs, /healthz still answers).
+env:
+  DODO_HOLMES_ENABLED: "false"
+  DODO_HOLMES_INTERVAL_SECONDS: "60"
+  DODO_HOLMES_DEFAULT_LANG: "pt-BR"
+  DODO_HOLMES_CLICKHOUSE_DATABASE: "dodo"
+
+secrets:
+  # Secret with DODO_HOLMES_INTERNAL_TOKEN (and optionally DODO_HOLMES_ALERT_WEBHOOK_URL).
+  appCredentials: ""
+  credentials: ""
+
+networkPolicy:
+  enabled: true
+  allowDNS: true
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 5433   # PostgreSQL
+    - ports:
+        - protocol: TCP
+          port: 5432   # TimescaleDB
+    - ports:
+        - protocol: TCP
+          port: 8123   # ClickHouse HTTP
+
+tolerations: []
+nodeSelector: {}
+extraAnnotations: {}
+
+# P0.1: keep >=1 pod during voluntary disruptions (drain/upgrade).
+# Requires replicaCount >= 2, otherwise node drains block.
+pdb:
+  enabled: false
+  minAvailable: 0

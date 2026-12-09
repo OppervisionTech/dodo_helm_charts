@@ -1,0 +1,10 @@
+apiVersion: v2
+name: aegis-holmes
+description: DodoHolmes — zero-config AIOps (anomalies, faulty deploys, RCA, insights)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: aegis-library
+    version: "0.1.0"
+    repository: "file://../_library"
