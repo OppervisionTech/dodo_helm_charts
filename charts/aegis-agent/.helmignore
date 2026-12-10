@@ -1,0 +1,3 @@
+# Patterns left out of the published chart package.
+# helm-unittest suites (run in CI, not shipped to users).
+tests/
