@@ -100,6 +100,12 @@ spec:
             # (see apiKey.secretName in values.yaml) are all writable
             - name: buffer
               mountPath: /var/lib/aegis-agent
+            # Without a machine-id the agent generates its host identity once
+            # and keeps it in /var/lib/aegis/host-id (FALLBACK_HOST_ID_PATH in
+            # dodo_agent). Always mounted, whatever identity/buffer settings,
+            # so a container restart is not a new host (HU290).
+            - name: host-identity
+              mountPath: /var/lib/aegis
             {{- if .Values.identity.mountHostMachineId }}
             # The node's own machine-id: the agent's host identity survives pod
             # restarts and reinstalls (one host, one entry in Hosts).
@@ -186,6 +192,12 @@ spec:
             path: /etc/machine-id
             type: File
         {{- end }}
+        # Per node by design: never the buffer PVC (nodes sharing it would
+        # report as one host), and a fixed path with no value (HU290).
+        - name: host-identity
+          hostPath:
+            path: /var/lib/aegis-agent/host-identity
+            type: DirectoryOrCreate
         - name: buffer
           {{- if eq .Values.buffer.type "hostPath" }}
           hostPath:
