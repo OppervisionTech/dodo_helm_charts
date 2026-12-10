@@ -273,6 +273,7 @@
 - `charts/aegis-agent/Chart.yaml` (versão 0.3.8)
 - `charts/aegis-agent/tests/host_identity_test.yaml` (novo)
 - `charts/aegis-agent/.helmignore` (novo, com `tests/`)
+- `README.md` (nota de upgrade do Q2 na seção do chart público; o repo não tem CHANGELOG nem README por chart)
 
 Ficam como estão: `configmap.yaml`, `values-staging.yaml`, `values-prod.yaml`, `charts/_library`, CI e Makefile. Nenhum outro repo muda.
 
@@ -398,10 +399,18 @@ warns() { k logs "$1" | grep -c 'generated a host identity'; }
   - Protótipo descartável do volume, fora do repo: renderiza nas variantes e passa no `helm lint`.
   - Lidos o agent (`develop` e tags v0.3.x), o ingestor e o query_api (`develop`) e o DaemonSet do staging.
   - Achados B1 a B3. Nada implementado.
+- **2026-12-10, Gate 2 aprovado pelo dev, com todas as recomendações:**
+  - Q1: o B1 vira card próprio, Security-Critical e prioritário, criado à parte. Não é corrigido nesta HU.
+  - Q2: nota de upgrade com o passo manual de copiar `/var/lib/aegis-agent/certs/host-id` para o caminho novo, sem card no agent. A nota vai no comentário do `identity` no `values.yaml` e no `README.md` do repo, onde fica a documentação do chart público (sem CHANGELOG nem README por chart). O `README.md` entra nos Arquivos Envolvidos.
+  - Q3: sem value para mudar ou desligar o caminho.
+  - Q4: B2 e B3 viram um card só, criado à parte, em que o chart passa a recusar `buffer.type: pvc`. Fora desta HU.
+  - Q5: V1 a V6 obrigatórios e V7 recomendado, rodados pelo dev num cluster depois do Gate 3.
 
 ---
 
 ## Perguntas para o Gate 2
+
+**Gate 2 aprovado pelo dev em 2026-12-10, com as recomendações de Q1 a Q5** (detalhes no Story History).
 
 - **Q1. O B1 (uid 65534 no modo não privilegiado) entra nesta HU?**
   - **Recomendação: card próprio, Security-Critical e com prioridade alta.**
