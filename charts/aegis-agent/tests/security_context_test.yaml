@@ -1,0 +1,82 @@
+# HU290 (SAC4): persisting the host identity must not change the agent's
+# privileges. These tests pin the security context the chart renders today,
+# for privileged true and false with and without the node machine-id.
+# runAsUser/runAsGroup/fsGroup 65534 in non-privileged mode is today's render,
+# not the intent of values.yaml (runAsUser: 0): the aegis.podSecurityContext
+# helper turns 0 into 65534 with `default`. That bug has its own card, which
+# will change these expectations on purpose.
+suite: aegis-agent security context unchanged by the host identity (HU290)
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  - it: keeps the non-privileged context without machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: false
+      identity.mountHostMachineId: false
+    asserts: &nonPrivileged
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - SYS_PTRACE
+      - notExists:
+          path: spec.template.spec.hostPID
+      - notExists:
+          path: spec.template.spec.hostIPC
+      - notExists:
+          path: spec.template.spec.hostNetwork
+
+  - it: keeps the non-privileged context with machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: false
+      identity.mountHostMachineId: true
+    asserts: *nonPrivileged
+
+  - it: keeps the privileged context without machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      identity.mountHostMachineId: false
+    asserts: &privileged
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsUser: 0
+            runAsGroup: 0
+            fsGroup: 0
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            privileged: true
+            readOnlyRootFilesystem: false
+      - notExists:
+          path: spec.template.spec.hostPID
+      - notExists:
+          path: spec.template.spec.hostIPC
+      - notExists:
+          path: spec.template.spec.hostNetwork
+
+  - it: keeps the privileged context with machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      identity.mountHostMachineId: true
+    asserts: *privileged
