@@ -132,13 +132,29 @@ enrollment:
 #   tls.secretName empty, apiKey set -> self-enrollment (new default)
 #   both empty                      -> TLS disabled
 
-# Buffer storage
 # Host identity. With the node's /etc/machine-id mounted, the agent keeps one
 # host id per node across pod restarts and reinstalls. Turn off only on nodes
 # without /etc/machine-id (the pod would not start: hostPath type File).
+#
+# Without a machine-id (or with an empty one) the agent generates a host id
+# once and keeps it in /var/lib/aegis/host-id. The chart always maps that
+# directory to the node's /var/lib/aegis-agent/host-identity (hostPath, fixed
+# path, no value), so restarts and upgrades keep the same host. Keep that
+# directory owned by root only, out of node images and snapshots, and never
+# copy it between nodes: nodes sharing it report as one host. Deleting it
+# makes the node a new host on the server.
+#
+# Upgrading from chart 0.3.7 or older on nodes without a machine-id: the first
+# start after the upgrade picks a new host id, once (one re-enrollment per
+# node). To keep the id the server already knows (self-enrollment only),
+# before upgrading copy /var/lib/aegis-agent/certs/host-id to
+# /var/lib/aegis-agent/host-identity/host-id on each node: a regular file
+# owned by root with mode 0600, in a root-owned 0755 directory. Use cp, never
+# a symlink or a hard link.
 identity:
   mountHostMachineId: true
 
+# Buffer storage
 buffer:
   type: hostPath  # hostPath or pvc
   hostPath: /var/lib/aegis-agent/buffer

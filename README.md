@@ -158,6 +158,37 @@ Docker Hub, público. Para publicar uma nova versão, dispare o workflow `helm-p
 (GitHub Actions → Helm Publish (OCI) → Run workflow) depois de dar bump no `version` do
 `Chart.yaml`.
 
+### Upgrade do `aegis-agent` para 0.3.8: identidade do host persistida
+
+A partir do chart 0.3.8 (HU290), o diretório onde o agent guarda a identidade
+do host que ele gera, `/var/lib/aegis` no container, fica num hostPath do nó:
+`/var/lib/aegis-agent/host-identity`. Antes, em nós sem `/etc/machine-id`
+visível no container (`identity.mountHostMachineId: false`, ou um
+`/etc/machine-id` vazio no nó), cada restart do container gerava uma
+identidade nova: o host aparecia de novo no servidor e o agent refazia o
+enrollment.
+
+- **Nós com `/etc/machine-id` montado** (o padrão): nada muda.
+- **Nós sem machine-id:** o primeiro início depois do upgrade escolhe uma
+  identidade nova, uma única vez (um re-enrollment por nó). Depois disso, ela
+  não muda mais. A vaga do plano acompanha o agent e não duplica.
+- **Para manter a identidade que o servidor já conhece** (só com
+  self-enrollment), antes do upgrade copie, em cada nó, o registro do último
+  enrollment para o caminho novo:
+
+  ```bash
+  install -d -o root -g root -m 0755 /var/lib/aegis-agent/host-identity
+  cp /var/lib/aegis-agent/certs/host-id /var/lib/aegis-agent/host-identity/host-id
+  chown root:root /var/lib/aegis-agent/host-identity/host-id
+  chmod 0600 /var/lib/aegis-agent/host-identity/host-id
+  ```
+
+  O arquivo precisa ser regular: nunca um symlink nem um hard link.
+
+O diretório `/var/lib/aegis-agent` não deve ir para imagens ou snapshots de
+nó, nem ser copiado entre nós: nós com a mesma identidade aparecem como um
+host só. Apagar `host-identity` faz o nó aparecer como host novo.
+
 ## Conventions
 
 - One chart per service (no umbrella chart)
