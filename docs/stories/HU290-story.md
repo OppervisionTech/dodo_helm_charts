@@ -387,6 +387,76 @@ warns() { k logs "$1" | grep -c 'generated a host identity'; }
 
 ---
 
+## Resultado da validação (k3s local, 2026-12-10)
+
+Rodada pelo agente AI depois do Gate 3, de V1 a V6. O V7 fica com o dev (Q5).
+
+### Ambiente
+
+- **Cluster:** k3s v1.37.3-k3s1 num container Docker privilegiado. Um nó, que é o próprio container, onde ficam os hostPaths. Traefik e metrics-server desligados.
+- **Acesso:** kubeconfig isolado, com a API em 127.0.0.1. Todo `kubectl` e todo `helm` passou por um wrapper que abortava se o contexto não fosse o do k3s local.
+- **Release:** `aegis-agent` no namespace `hu290`. O V1 usou o chart 0.3.7, de `git archive acafce4`. O V2 a V6 usaram o chart da branch, de `git archive` do HEAD. Os dois passaram por `helm dependency build`.
+- **Imagem:** `ghcr.io/oppervisiontech/aegis-agent:sha-0e08c6d`, de `develop` com a HU287.
+  - Ela só existe para amd64 e o nó é arm64. Usei uma reembalagem só para o teste, com o mesmo filesystem e a mesma config (User 0, `SSL_CERT_FILE`, `WORKDIR /`), marcada como arm64.
+  - O binário do agent tem o mesmo sha256 do original (`050b648d74d6…`) e roda sob a emulação binfmt do kernel.
+  - A imagem foi importada direto no containerd do k3s.
+- **Sem servidor:** sem backend, sem Secret e sem API key. O agent resolve a identidade no boot, antes do transporte.
+- **Values:** `agent.ingestorEndpoint=localhost:50051` (ver B4), `agent.privileged=true`, `agent.disableHealthChecks=true` e `identity.mountHostMachineId=false`, salvo onde o resultado diz outra coisa.
+- **Diferenças do roteiro:**
+  - Os comandos no nó rodaram com `docker exec` no container do k3s, no lugar de `kubectl debug node`.
+  - "Restart" aqui é matar o processo do agent: o kubelet reinicia o container no mesmo pod. Fiz também as deleções de pod indicadas.
+  - O WARN foi contado no log de cada início. Os hashes estão cortados em 12 caracteres e são só de valores de teste.
+
+### Resultados
+
+- **V1, chart 0.3.7: bug reproduzido.**
+  - Cada início loga o WARN "no machine-id found: generated a host identity".
+  - O `host-id` fica na camada do container, em `/var/lib/aegis/host-id`, root 600.
+  - Num restart do container, ele mudou de `a78c73c244f6` para `09fc99268bb0`. O `agent-id` do hostPath ficou igual.
+  - No nó não existe `host-identity`.
+- **V2, upgrade para o 0.3.8 (revisão 2): passou.**
+  - O mount `host-identity` aparece em `/var/lib/aegis`. O primeiro início loga 1 WARN.
+  - No nó, o diretório é root:root 755 e o `host-id` é arquivo regular root 600, com hash `89426f6a19cb`, igual ao que o agent lê.
+  - Em 3 restarts do container e 1 deleção do pod, o hash ficou o mesmo e o log teve 0 WARN.
+  - O diretório só tem o `host-id`, sem arquivo temporário.
+- **V3, legado: passou.**
+  - Preparo: `uninstall`, `host-identity` apagado e um legado de teste com modo 600.
+  - O `host-id` novo tem o mesmo hash do legado (`2da91e1427ce`), e o legado continua no lugar.
+  - O primeiro início loga 1 WARN: a migração usa a mesma mensagem, com o caminho `/var/lib/aegis/host-id`.
+  - Num restart, 0 WARN e o mesmo hash.
+- **V4, com machine-id: passou.**
+  - Preparo: `/etc/machine-id` de teste no nó (444), `host-identity` apagado, `mountHostMachineId=true`.
+  - O agent vê o machine-id do nó (mesmo hash) e loga 0 WARN.
+  - O `host-identity`, criado pelo kubelet como root 755, fica com 0 arquivos, também depois de um restart.
+- **V5, adulteração (SAC5): passou.**
+  - Partindo do legado migrado (`2da91e1427ce`), troquei o `host-id` por um symlink para `/etc/hostname` e matei o container.
+  - O agent sai com código 1: "parse error: persisted host identity /var/lib/aegis/host-id is a symbolic link (refused): restore it, or set DODO_HOST_ID…".
+  - O diretório só tem o symlink, e o `/etc/hostname` do nó não mudou.
+  - Restaurei a cópia (`cp` e `chmod 600`) e apaguei o pod. O pod novo subiu com 0 restarts, o mesmo hash e 0 WARN.
+- **V6, modo não privilegiado: o B1 se confirma.** Esse modo não sobe, nem antes nem depois desta HU.
+  - Em todas as variantes abaixo, o pod roda com uid e gid 65534 e `readOnlyRootFilesystem: true`. Ele entra em CrashLoop (2 restarts em 25 s) e nunca fica pronto.
+  - **a. Estado deixado pelos testes como root** (`host-id` root 600): "IO error: reading persisted host identity /var/lib/aegis/host-id: Permission denied (os error 13); it belongs to uid 0 with mode 0600: make it readable by the user the agent runs as (a manual run as root creates it root-only)".
+  - **b. Nó limpo, sem machine-id:** "IO error: Permission denied (os error 13)". O kubelet cria `/var/lib/aegis-agent` e `host-identity` como root 755, e o `host-identity` fica vazio.
+  - **c. Nó limpo, com machine-id**, que é a combinação padrão do chart (`privileged: false`, `mountHostMachineId: true`): "Permission denied (os error 13)". O agent não cria nada no hostPath, nem `agent-id` nem `buffer/`; só existe o `host-identity` vazio que o kubelet criou.
+  - **d. Comparação com o chart 0.3.7, nó limpo, sem machine-id:** "IO error: Read-only file system (os error 30)". O fallback da identidade cai na raiz somente leitura.
+  - **Não é regressão desta HU:** o modo já não subia antes, e o erro só muda de EROFS para EACCES.
+  - **Roteiro × resultado:** o roteiro esperava permissão negada no `agent-id`. Isso se confirma na variante c; nas outras, a identidade falha antes.
+  - As mensagens ficam registradas para o card do B1 (Q1).
+- **V7, servidor: não rodado.** Fica com o dev, com uma org de teste no staging (Q5).
+- **V8, limpeza: feita.**
+  - Apagados: o container do k3s com seus volumes anônimos, a imagem de teste, o kubeconfig e os arquivos temporários.
+  - A imagem `rancher/k3s` foi mantida.
+
+### Achado novo: B4 (fora desta HU)
+
+Agents a partir da v0.3.0 recusam upstream em texto puro fora de loopback: "validation error: plaintext upstream is only permitted on loopback", em `crates/agent-config/src/loader.rs`.
+
+Sem `tls.secretName` e sem `apiKey.secretName`, o chart desliga o TLS e usa o endpoint padrão `aegis-ingestor:50051`. Essa combinação cai na recusa, e o pod entra em CrashLoop ao carregar a config, antes de resolver a identidade. Quem usa self-enrollment ou Secret estático não é afetado, porque o TLS fica ligado.
+
+Na validação, contornei com `localhost:50051`, que o agent e o chart tratam como loopback. O B4 pede um card próprio: o chart deveria recusar ou documentar essa combinação.
+
+---
+
 ## Story History
 
 - **2026-11-03, `dodo_agent#7` (`4e03613`, v0.3.0):** o fallback da identidade foi de `/var/lib/aegis-agent/host-id` para `/var/lib/aegis/host-id`, e o caminho antigo virou legado migrado. O chart não acompanhou (item 9).
@@ -437,6 +507,11 @@ warns() { k logs "$1" | grep -c 'generated a host identity'; }
     - o `.helmignore` entrou num commit GREEN, não no RED;
     - o comentário "Buffer storage" mudou de lugar;
     - o SAC4 também vê o `checksum/config`, consequência do label de versão.
+- **2026-12-10, Gate 3 aprovado pelo dev; validação V1 a V6 num k3s local** (detalhes em "Resultado da validação"):
+  - o V1 reproduz o bug no 0.3.7, e o V2 a V5 passam;
+  - o V6 confirma o B1 e mostra que o modo não privilegiado também não subia no 0.3.7;
+  - apareceu um achado novo, o B4: TLS desligado com endpoint fora de loopback derruba o agent;
+  - o V7 fica com o dev.
 
 ---
 
