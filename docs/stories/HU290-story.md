@@ -272,6 +272,7 @@
 - `charts/aegis-agent/values.yaml` (só o comentário do bloco `identity`)
 - `charts/aegis-agent/Chart.yaml` (versão 0.3.8)
 - `charts/aegis-agent/tests/host_identity_test.yaml` (novo)
+- `charts/aegis-agent/tests/security_context_test.yaml` (novo, acrescentado na implementação: guarda do SAC4 no helm-unittest)
 - `charts/aegis-agent/.helmignore` (novo, com `tests/`)
 - `README.md` (nota de upgrade do Q2 na seção do chart público; o repo não tem CHANGELOG nem README por chart)
 
@@ -405,6 +406,37 @@ warns() { k logs "$1" | grep -c 'generated a host identity'; }
   - Q3: sem value para mudar ou desligar o caminho.
   - Q4: B2 e B3 viram um card só, criado à parte, em que o chart passa a recusar `buffer.type: pvc`. Fora desta HU.
   - Q5: V1 a V6 obrigatórios e V7 recomendado, rodados pelo dev num cluster depois do Gate 3.
+- **2026-12-10, implementação (Gate 3 pendente):**
+  - Ambiente: Helm v3.17.0 e helm-unittest v0.6.2, as versões do CI, instalados fora do repo e sem mexer na configuração global. Os testes rodaram com o mesmo laço do job `unittest` (`helm dependency build` e `helm unittest` em cada chart com `tests/`).
+  - RED (`8cebeef`, `tests/host_identity_test.yaml`): 11 de 11 testes falham nas asserções do volume e do mount `host-identity`, e as de controle passam (machine-id, PVC do buffer, um container, sem initContainer).
+    - A primeira tentativa falhou pelo motivo errado, com erro de render: o `daemonset.yaml` inclui o `configmap.yaml` no `checksum/config`, e o helm-unittest só carrega os templates listados. A suíte passou a carregar os dois e a aplicar as asserções só no DaemonSet.
+    - No v0.6.2, o `lengthEqual` com filtro JSONPath conta 0 mesmo quando o elemento existe. O SAC2 usa `contains` com `any: true` e `count: 1`, conferido numa cópia descartável (passa com o elemento, falha com `count: 2` e com nome ausente).
+  - Guarda do security context (`cae330a`, `tests/security_context_test.yaml`): fixa o contexto renderizado hoje do pod e do container e a ausência de hostPID, hostIPC e hostNetwork, com `privileged` e `mountHostMachineId` em `true` e `false`. Não tem RED: passa antes da mudança (4 de 4). Mutações numa cópia descartável a derrubam: `readOnlyRootFilesystem: true` no modo privilegiado (2 de 4), `SYS_ADMIN` a mais (2 de 4) e `hostPID` (4 de 4). Ela fixa o uid 65534 do B1, e o card do B1 vai mudar esse valor de propósito.
+  - GREEN (`7d60612`): volume e mount no `daemonset.yaml`; 15 de 15 testes. Mutações de controle derrubadas, cada uma por pelo menos um teste:
+    - `mountPath` errado, `subPath`, `readOnly` e tipo `Directory`: 10 testes cada;
+    - caminho por release: 10;
+    - mount condicionado ao machine-id: 6;
+    - volume dentro do `if` do buffer: 1;
+    - segundo mount: 1.
+  - `.helmignore` (`3605133`): antes, o `helm package` levava as duas suítes; depois, não leva, e o `helm unittest` continua achando as duas.
+  - Documentação (`6b2cb83`): comentário do `identity` no `values.yaml` (SAC6, com a nota do Q2) e a nota de upgrade no `README.md`. O comentário "Buffer storage" voltou para cima do bloco `buffer`.
+  - Versão (`923efd1`): chart 0.3.8, `appVersion` 0.3.4.
+  - Checagens locais com Helm 3.17:
+    - `yamllint -c .yamllint.yml charts/ values/`: ok, só os avisos antigos do `aegis-timescaledb`;
+    - `helm lint`, `make lint CHART=aegis-agent` e `make test`: ok;
+    - `helm template` com `values/values-{dev,qa,prod}.yaml`, como o job `template`: o volume e o mount aparecem nos três.
+  - SAC4, `diff` do render de `main` (`acafce4`) contra a branch, com `privileged` e `mountHostMachineId` em `true` e `false` e com `buffer.type: pvc`:
+    - aparecem o volume, o mount, os comentários, o label `helm.sh/chart` e o `checksum/config`;
+    - o checksum muda porque o label de versão está no ConfigMap, cujo `data` é idêntico;
+    - ClusterRole, ClusterRoleBinding, NetworkPolicy e ServiceAccount são idênticos fora os labels.
+  - O `kubesec` do job `security-scan` não rodou localmente; no CI ele só gera aviso.
+  - Desvios da story:
+    - a guarda do SAC4 virou uma suíte própria no helm-unittest, além do `diff`;
+    - a suíte carrega também o `configmap.yaml`;
+    - o SAC2 usa `contains` com `any` e `count` no lugar de `lengthEqual`;
+    - o `.helmignore` entrou num commit GREEN, não no RED;
+    - o comentário "Buffer storage" mudou de lugar;
+    - o SAC4 também vê o `checksum/config`, consequência do label de versão.
 
 ---
 
