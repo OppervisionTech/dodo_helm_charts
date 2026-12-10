@@ -101,9 +101,9 @@ spec:
             - name: buffer
               mountPath: /var/lib/aegis-agent
             # Without a machine-id the agent generates its host identity once
-            # and keeps it in /var/lib/aegis/host-id (FALLBACK_HOST_ID_PATH in
-            # dodo_agent). Always mounted, whatever identity/buffer settings,
-            # so a container restart is not a new host (HU290).
+            # and keeps it in /var/lib/aegis/host-id, a path fixed by the
+            # agent. Always mounted, whatever the identity and buffer
+            # settings, so a container restart is not a new host.
             - name: host-identity
               mountPath: /var/lib/aegis
             {{- if .Values.identity.mountHostMachineId }}
