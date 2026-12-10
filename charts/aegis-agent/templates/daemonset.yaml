@@ -193,10 +193,13 @@ spec:
             type: File
         {{- end }}
         # Per node by design: never the buffer PVC (nodes sharing it would
-        # report as one host), and a fixed path with no value (HU290).
+        # report as one host), and a fixed path with no value. A sibling of
+        # the buffer directory, never inside it: the container writes there
+        # and could replace a nested directory with a symlink that the
+        # kubelet would follow when mounting it.
         - name: host-identity
           hostPath:
-            path: /var/lib/aegis-agent/host-identity
+            path: /var/lib/aegis-agent-identity
             type: DirectoryOrCreate
         - name: buffer
           {{- if eq .Values.buffer.type "hostPath" }}
