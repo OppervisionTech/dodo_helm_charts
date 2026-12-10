@@ -1,0 +1,182 @@
+# HU290: the agent keeps its generated host id in /var/lib/aegis/host-id
+# (FALLBACK_HOST_ID_PATH in dodo_agent). The chart must always back that
+# directory with a per-node hostPath, whatever the other settings are.
+suite: aegis-agent host identity persisted on the node (HU290)
+# daemonset.yaml includes configmap.yaml (checksum/config), so both are
+# loaded; every test asserts on the DaemonSet only.
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  # AC1
+  - it: mounts the host identity directory without the node machine-id
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /var/lib/aegis
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+            hostPath:
+              path: /var/lib/aegis-agent/host-identity
+              type: DirectoryOrCreate
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: machine-id
+            hostPath:
+              path: /etc/machine-id
+              type: File
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: machine-id
+            mountPath: /etc/machine-id
+            readOnly: true
+
+  # AC2
+  - it: mounts the host identity directory next to the node machine-id
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /var/lib/aegis
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+            hostPath:
+              path: /var/lib/aegis-agent/host-identity
+              type: DirectoryOrCreate
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: machine-id
+            mountPath: /etc/machine-id
+            readOnly: true
+
+  # AC3 and SAC1: privileged x machine-id
+  - it: keeps the host identity volume when privileged, without machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      identity.mountHostMachineId: false
+    asserts: &identity
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /var/lib/aegis
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+            hostPath:
+              path: /var/lib/aegis-agent/host-identity
+              type: DirectoryOrCreate
+
+  - it: keeps the host identity volume when privileged, with machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      identity.mountHostMachineId: true
+    asserts: *identity
+
+  - it: keeps the host identity volume when not privileged, without machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: false
+      identity.mountHostMachineId: false
+    asserts: *identity
+
+  - it: keeps the host identity volume when not privileged, with machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: false
+      identity.mountHostMachineId: true
+    asserts: *identity
+
+  # AC3 and SAC1: the identity never follows the buffer onto a PVC
+  - it: keeps the host identity on a hostPath when the buffer is a PVC
+    template: templates/daemonset.yaml
+    set:
+      buffer.type: pvc
+      identity.mountHostMachineId: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /var/lib/aegis
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+            hostPath:
+              path: /var/lib/aegis-agent/host-identity
+              type: DirectoryOrCreate
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: buffer
+            persistentVolumeClaim:
+              claimName: RELEASE-NAME-aegis-agent-buffer
+
+  # AC3: the environment values files
+  - it: keeps the host identity volume with the staging values
+    template: templates/daemonset.yaml
+    values:
+      - ../values-staging.yaml
+    asserts: *identity
+
+  - it: keeps the host identity volume with the prod values
+    template: templates/daemonset.yaml
+    values:
+      - ../values-prod.yaml
+    asserts: *identity
+
+  # SAC2: one mount, in the agent container only, nothing else on it
+  - it: mounts the host identity once, in the only container, without init containers
+    template: templates/daemonset.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+          any: true
+          count: 1
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+          any: true
+          count: 1
+      - notExists:
+          path: spec.template.spec.initContainers
+
+  # SAC3: no value moves the node path
+  - it: keeps the node path fixed whatever the other paths and names are
+    template: templates/daemonset.yaml
+    release:
+      name: other
+      namespace: elsewhere
+    set:
+      nameOverride: renamed
+      fullnameOverride: fully-renamed
+      buffer.hostPath: /etc
+      agent.bufferPath: /etc/aegis-buffer
+      identity.mountHostMachineId: false
+    asserts: *identity
