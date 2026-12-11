@@ -38,15 +38,37 @@ serviceAccount:
   name: ""
   annotations: {}
 
+# Security context of the non-privileged mode (agent.privileged: false, the
+# default). The agent runs as root (uid/gid 0) without any Linux capability,
+# with a read-only root filesystem and no privilege escalation:
+# - Root writes the agent state on the node: the hostPath directories are
+#   created by the kubelet as root, mode 0755 (fsGroup does not apply to
+#   hostPath). A non-root uid cannot write there and the agent does not start.
+# - Root reads root-owned files under the read-only host mounts: /var/log
+#   (including /var/log/pods, the logs of every pod on the node), /sys and
+#   the world-readable parts of /proc.
+# - No capability: with one, a root container reaches the node. SYS_PTRACE,
+#   for one, reads and writes the host root through /host/proc/<pid>/root,
+#   even with /proc mounted read-only. The chart refuses addCapabilities
+#   while runAsUser is 0.
+# - What the process collector misses without SYS_PTRACE: open file
+#   descriptor counts of processes that are not root without capabilities
+#   (reported as -1), and the process behind each listening port.
+#   agent.privileged: true collects them, and it is root on the node.
+# - On nodes with SELinux enforcing, a non-privileged container cannot write
+#   under /var/lib, so the agent does not start in this mode there.
+# runAsNonRoot: false makes root explicit: with runAsUser 0 and runAsNonRoot
+# missing or true, the chart refuses to render.
 podSecurityContext:
+  runAsNonRoot: false
   runAsUser: 0
   runAsGroup: 0
   fsGroup: 0
 
 containerSecurityContext:
   readOnlyRootFilesystem: true
-  addCapabilities:
-    - SYS_PTRACE
+  # Must stay empty while podSecurityContext.runAsUser is 0 (see above).
+  addCapabilities: []
 
 metrics:
   enabled: true
