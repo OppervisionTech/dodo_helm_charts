@@ -26,19 +26,17 @@ tests:
             hostPath:
               path: /var/lib/aegis-agent-identity
               type: DirectoryOrCreate
+      # No machine-id volume or mount at all, whatever its type or options.
       - notContains:
           path: spec.template.spec.volumes
           content:
             name: machine-id
-            hostPath:
-              path: /etc/machine-id
-              type: File
+          any: true
       - notContains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
             name: machine-id
-            mountPath: /etc/machine-id
-            readOnly: true
+          any: true
 
   # AC2
   - it: mounts the host identity directory next to the node machine-id
