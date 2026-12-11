@@ -84,6 +84,16 @@ tests:
             hostPath:
               path: /var/lib/aegis-agent-identity
               type: DirectoryOrCreate
+      # Nothing else at /var/lib/aegis, and nothing mounted inside it that
+      # would shadow the identity file.
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            mountPath: /var/lib/aegis
+          any: true
+          count: 1
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.mountPath =~ /^\/var\/lib\/aegis\/./)]
 
   - it: keeps the host identity volume when privileged, with machine-id
     template: templates/daemonset.yaml
@@ -143,6 +153,34 @@ tests:
     template: templates/daemonset.yaml
     values:
       - ../values-prod.yaml
+    asserts: *identity
+
+  # AC3: the settings real installs use. The endpoints are placeholders.
+  - it: keeps the host identity volume with self-enrollment (install script flags)
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      apiKey.secretName: agent-api-key
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts: *identity
+
+  - it: keeps the host identity volume with a static TLS secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      tls.secretName: agent-tls
+    asserts: *identity
+
+  - it: keeps the host identity volume with the logs collector
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+    asserts: *identity
+
+  - it: keeps the host identity volume with workflow scripts allowed
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: true
     asserts: *identity
 
   # SAC2: one mount, in the agent container only, nothing else on it
