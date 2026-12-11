@@ -184,7 +184,8 @@ tests:
   # SAC7: no writable hostPath nests with another hostPath. The container
   # could swap a directory inside a writable tree for a symlink, and the
   # kubelet follows it when it mounts the nested path on the next start. The
-  # writable mounts are buffer and host-identity (the first assert pins that);
+  # writable mounts are buffer and host-identity (the first assert pins that:
+  # a mount without readOnly, or with readOnly false, is writable);
   # their node paths are /var/lib/aegis-agent and /var/lib/aegis-agent-identity,
   # siblings, since prefixes are whole path components. Every other hostPath
   # must be neither inside them nor one of their parents (/, /var, /var/lib).
@@ -192,7 +193,7 @@ tests:
     template: templates/daemonset.yaml
     asserts: &noOverlap
       - notExists:
-          path: spec.template.spec.containers[0].volumeMounts[?(!@.readOnly && @.name != "buffer" && @.name != "host-identity")]
+          path: spec.template.spec.containers[0].volumeMounts[?((!@.readOnly || @.readOnly != true) && @.name != "buffer" && @.name != "host-identity")]
       - notExists:
           path: spec.template.spec.volumes[?(@.hostPath.path =~ /^\/var\/lib\/aegis-agent(-identity)?\/./)]
       - notExists:
