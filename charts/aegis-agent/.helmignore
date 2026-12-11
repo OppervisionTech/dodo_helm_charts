@@ -1,3 +1,4 @@
 # Patterns left out of the published chart package.
-# helm-unittest suites (run in CI, not shipped to users).
-tests/
+# helm-unittest suites (run in CI, not shipped to users), only at the chart
+# root: templates/tests/ (helm test hooks) stays in the package.
+/tests/
