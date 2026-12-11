@@ -225,9 +225,14 @@ tests:
   # their node paths are /var/lib/aegis-agent and /var/lib/aegis-agent-identity,
   # siblings, since prefixes are whole path components. Every other hostPath
   # must be neither inside them nor one of their parents (/, /var, /var/lib).
+  # Every node path must also be canonical (no //, no . or .. component, no
+  # trailing slash): /var/lib//aegis-agent/x is still inside the buffer, and
+  # the prefix checks above only see the written form.
   - it: keeps every writable hostPath apart from the other hostPaths
     template: templates/daemonset.yaml
     asserts: &noOverlap
+      - notExists:
+          path: spec.template.spec.volumes[?(@.hostPath.path =~ /(\/\/|\/\.\.?(\/|$)|.\/$)/)]
       - notExists:
           path: spec.template.spec.containers[0].volumeMounts[?((!@.readOnly || @.readOnly != true) && @.name != "buffer" && @.name != "host-identity")]
       - notExists:
