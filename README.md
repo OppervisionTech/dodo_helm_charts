@@ -169,9 +169,22 @@ aparecia de novo no servidor.
 
 O caminho fica ao lado de `/var/lib/aegis-agent`, não dentro dele. Se o
 cluster restringe hostPath por allowlist (Gatekeeper, Kyverno ou outra
-política), libere também `/var/lib/aegis-agent-identity`. Uma regra com o
-prefixo `/var/lib/aegis-agent` pode não cobri-lo: o PSP e o Gatekeeper
-comparam o prefixo por componente do caminho.
+política de admissão):
+
+- Libere as duas entradas exatas, `/var/lib/aegis-agent` e
+  `/var/lib/aegis-agent-identity`. Nunca libere um pai comum como
+  `/var/lib`: qualquer pod poderia montar o estado do kubelet e do runtime.
+- No Gatekeeper (`allowedHostPaths`), as duas entradas precisam de
+  `readOnly: false`, porque o agent grava nelas. Uma entrada só com o
+  prefixo `/var/lib/aegis-agent` não cobre o caminho novo, porque o
+  Gatekeeper compara o prefixo por componente do caminho.
+- Sem a liberação, o pod do agent é recusado na admissão: o nó fica sem
+  agent e o rollout do DaemonSet para. Confira com
+  `kubectl rollout status ds/<daemonset>` e com os eventos do DaemonSet
+  (`kubectl describe ds/<daemonset>`). O nome é `<release>-aegis-agent`, ou
+  só o nome do release quando ele já contém `aegis-agent`.
+- Faça o upgrade com `helm upgrade --wait`, para o Helm esperar o rollout e
+  falhar se ele parar.
 
 O que acontece no upgrade:
 
@@ -184,9 +197,14 @@ O que acontece no upgrade:
 - **Demais nós sem machine-id:** o primeiro início com o 0.3.8 gera a
   identidade que o nó mantém daí em diante. É a última troca de host. A vaga
   do plano acompanha o agent e não duplica.
-- **Com agent 0.3.6 ou anterior** (o `appVersion` do chart é 0.3.4): o
+- **Com agent 0.3.0 a 0.3.6** (o `appVersion` do chart é 0.3.4): o
   servidor continua com o `host_id` do primeiro enrollment até a renovação do
-  certificado, enquanto a telemetria já leva o id novo.
+  certificado, enquanto a telemetria já leva o id novo. Com 0.2.x a
+  identidade já ficava no volume do buffer, e nada muda.
+- **Com agent 0.3.0 a 0.3.6** (o padrão do chart), um `host-id` trocado por
+  symlink, FIFO ou arquivo grande não é recusado. Isso só fecha com a release
+  do agent que trouxer a leitura endurecida da identidade (HU287 no
+  `dodo_agent`).
 
 Não há passo manual de migração. Copiar arquivos como root para dentro dos
 diretórios que o container do agent controla não é seguro: `cp` e `chmod`
@@ -200,11 +218,13 @@ a mesma identidade aparecem como um host só. Apagar
 #### Troubleshooting da identidade
 
 - **O pod não sobe com "persisted host identity is empty"**, e
-  `/var/lib/aegis-agent-identity/host-id` tem 0 bytes no nó: com agents
-  0.3.x, o arquivo fica vazio quando o disco enche ou o processo morre entre
+  `/var/lib/aegis-agent-identity/host-id` tem 0 bytes no nó: com agent
+  0.3.0 a 0.3.6, o arquivo fica vazio quando o disco enche ou o processo morre entre
   a criação do arquivo e a gravação do id. Um arquivo vazio nunca guardou
-  identidade: apague-o (`rm /var/lib/aegis-agent-identity/host-id`). O
-  próximo início gera a identidade, ou migra a antiga, se houver.
+  identidade. Apague-o (`rm /var/lib/aegis-agent-identity/host-id`) só se
+  ele continuar com 0 bytes depois de alguns segundos, ou com o pod do agent
+  parado naquele nó: outro release no mesmo nó pode estar no meio da
+  gravação. O próximo início gera a identidade, ou migra a antiga, se houver.
 
 ## Conventions
 
