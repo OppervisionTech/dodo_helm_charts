@@ -1,6 +1,9 @@
 # HU290 (SAC4): persisting the host identity must not change the agent's
-# privileges. These tests pin the security context the chart renders today,
-# for privileged true and false with and without the node machine-id.
+# privileges. These tests pin what the chart renders today: the security
+# context of the pod and the container, every volume and mount, the env, the
+# ClusterRole rules, the NetworkPolicy and the service account token, for
+# privileged true and false with and without the node machine-id, and with
+# no values set at all.
 # runAsUser/runAsGroup/fsGroup 65534 in non-privileged mode is today's render,
 # not the intent of values.yaml (runAsUser: 0): the aegis.podSecurityContext
 # helper turns 0 into 65534 with `default`. That bug has its own card, which
@@ -9,16 +12,19 @@ suite: aegis-agent security context unchanged by the host identity (HU290)
 templates:
   - templates/daemonset.yaml
   - templates/configmap.yaml
+  - templates/rbac.yaml
+  - templates/networkpolicy.yaml
+  - templates/serviceaccount.yaml
 tests:
   - it: keeps the non-privileged context without machine-id
     template: templates/daemonset.yaml
     set:
       agent.privileged: false
       identity.mountHostMachineId: false
-    asserts: &nonPrivileged
+    asserts:
       - equal:
           path: spec.template.spec.securityContext
-          value:
+          value: &podNonPrivileged
             runAsNonRoot: true
             runAsUser: 65534
             runAsGroup: 65534
@@ -27,7 +33,7 @@ tests:
               type: RuntimeDefault
       - equal:
           path: spec.template.spec.containers[0].securityContext
-          value:
+          value: &containerNonPrivileged
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             runAsNonRoot: true
@@ -36,47 +42,314 @@ tests:
                 - ALL
               add:
                 - SYS_PTRACE
+      - equal:
+          path: spec.template.spec.volumes
+          value: &volumesWithoutMachineId
+            - name: config
+              configMap:
+                name: RELEASE-NAME-aegis-agent
+            - name: proc
+              hostPath:
+                path: /proc
+                type: Directory
+            - name: sys
+              hostPath:
+                path: /sys
+                type: Directory
+            - name: varlog
+              hostPath:
+                path: /var/log
+                type: Directory
+            - name: host-identity
+              hostPath:
+                path: /var/lib/aegis-agent-identity
+                type: DirectoryOrCreate
+            - name: buffer
+              hostPath:
+                path: /var/lib/aegis-agent
+                type: DirectoryOrCreate
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: &mountsWithoutMachineId
+            - name: config
+              mountPath: /etc/aegis
+              readOnly: true
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: sys
+              mountPath: /host/sys
+              readOnly: true
+            - name: varlog
+              mountPath: /host/var/log
+              readOnly: true
+            - name: buffer
+              mountPath: /var/lib/aegis-agent
+            - name: host-identity
+              mountPath: /var/lib/aegis
       - notExists:
           path: spec.template.spec.hostPID
       - notExists:
           path: spec.template.spec.hostIPC
       - notExists:
           path: spec.template.spec.hostNetwork
+      - notExists:
+          path: spec.template.spec.hostUsers
+      - notExists:
+          path: spec.template.spec.shareProcessNamespace
 
   - it: keeps the non-privileged context with machine-id
     template: templates/daemonset.yaml
     set:
       agent.privileged: false
       identity.mountHostMachineId: true
-    asserts: *nonPrivileged
-
-  - it: keeps the privileged context without machine-id
-    template: templates/daemonset.yaml
-    set:
-      agent.privileged: true
-      identity.mountHostMachineId: false
-    asserts: &privileged
+    asserts:
       - equal:
           path: spec.template.spec.securityContext
-          value:
-            runAsUser: 0
-            runAsGroup: 0
-            fsGroup: 0
+          value: *podNonPrivileged
       - equal:
           path: spec.template.spec.containers[0].securityContext
-          value:
-            privileged: true
-            readOnlyRootFilesystem: false
+          value: *containerNonPrivileged
+      - equal:
+          path: spec.template.spec.volumes
+          value: &volumesWithMachineId
+            - name: config
+              configMap:
+                name: RELEASE-NAME-aegis-agent
+            - name: proc
+              hostPath:
+                path: /proc
+                type: Directory
+            - name: sys
+              hostPath:
+                path: /sys
+                type: Directory
+            - name: varlog
+              hostPath:
+                path: /var/log
+                type: Directory
+            - name: machine-id
+              hostPath:
+                path: /etc/machine-id
+                type: File
+            - name: host-identity
+              hostPath:
+                path: /var/lib/aegis-agent-identity
+                type: DirectoryOrCreate
+            - name: buffer
+              hostPath:
+                path: /var/lib/aegis-agent
+                type: DirectoryOrCreate
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: &mountsWithMachineId
+            - name: config
+              mountPath: /etc/aegis
+              readOnly: true
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: sys
+              mountPath: /host/sys
+              readOnly: true
+            - name: varlog
+              mountPath: /host/var/log
+              readOnly: true
+            - name: buffer
+              mountPath: /var/lib/aegis-agent
+            - name: host-identity
+              mountPath: /var/lib/aegis
+            - name: machine-id
+              mountPath: /etc/machine-id
+              readOnly: true
       - notExists:
           path: spec.template.spec.hostPID
       - notExists:
           path: spec.template.spec.hostIPC
       - notExists:
           path: spec.template.spec.hostNetwork
+      - notExists:
+          path: spec.template.spec.hostUsers
+      - notExists:
+          path: spec.template.spec.shareProcessNamespace
+
+  - it: keeps the privileged context without machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      identity.mountHostMachineId: false
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value: &podPrivileged
+            runAsUser: 0
+            runAsGroup: 0
+            fsGroup: 0
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: &containerPrivileged
+            privileged: true
+            readOnlyRootFilesystem: false
+      - equal:
+          path: spec.template.spec.volumes
+          value: *volumesWithoutMachineId
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: *mountsWithoutMachineId
+      - notExists:
+          path: spec.template.spec.hostPID
+      - notExists:
+          path: spec.template.spec.hostIPC
+      - notExists:
+          path: spec.template.spec.hostNetwork
+      - notExists:
+          path: spec.template.spec.hostUsers
+      - notExists:
+          path: spec.template.spec.shareProcessNamespace
 
   - it: keeps the privileged context with machine-id
     template: templates/daemonset.yaml
     set:
       agent.privileged: true
       identity.mountHostMachineId: true
-    asserts: *privileged
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value: *podPrivileged
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: *containerPrivileged
+      - equal:
+          path: spec.template.spec.volumes
+          value: *volumesWithMachineId
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: *mountsWithMachineId
+      - notExists:
+          path: spec.template.spec.hostPID
+      - notExists:
+          path: spec.template.spec.hostIPC
+      - notExists:
+          path: spec.template.spec.hostNetwork
+      - notExists:
+          path: spec.template.spec.hostUsers
+      - notExists:
+          path: spec.template.spec.shareProcessNamespace
+
+  # The defaults themselves, with no value set: non-privileged, machine-id
+  # mounted, no script runner, token only for the kubernetes collector.
+  - it: renders the default DaemonSet without any value set
+    template: templates/daemonset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value: *podNonPrivileged
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: *containerNonPrivileged
+      - equal:
+          path: spec.template.spec.volumes
+          value: *volumesWithMachineId
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: *mountsWithMachineId
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+      - notExists:
+          path: spec.template.spec.hostPID
+      - notExists:
+          path: spec.template.spec.hostIPC
+      - notExists:
+          path: spec.template.spec.hostNetwork
+      - notExists:
+          path: spec.template.spec.hostUsers
+      - notExists:
+          path: spec.template.spec.shareProcessNamespace
+
+  - it: renders the default NetworkPolicy without any value set
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: aegis-agent
+                app.kubernetes.io/instance: RELEASE-NAME
+            policyTypes:
+              - Ingress
+              - Egress
+            egress:
+              - to: []
+                ports:
+                  - protocol: UDP
+                    port: 53
+                  - protocol: TCP
+                    port: 53
+              - ports:
+                  - port: 50051
+                    protocol: TCP
+              - ports:
+                  - port: 443
+                    protocol: TCP
+
+  - it: renders the default ClusterRole rules without any value set
+    template: templates/rbac.yaml
+    documentSelector:
+      path: kind
+      value: ClusterRole
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["nodes", "nodes/metrics", "nodes/stats", "pods", "pods/log"]
+              verbs: ["get", "list"]
+            - apiGroups: [""]
+              resources: ["namespaces", "services", "endpoints", "events", "configmaps"]
+              verbs: ["get", "list"]
+            - apiGroups: ["apps"]
+              resources: ["deployments", "daemonsets", "statefulsets", "replicasets"]
+              verbs: ["get", "list"]
+            - apiGroups: ["autoscaling"]
+              resources: ["horizontalpodautoscalers"]
+              verbs: ["get", "list"]
+            - apiGroups: [""]
+              resources: ["persistentvolumeclaims"]
+              verbs: ["get", "list"]
+            - apiGroups: ["metrics.k8s.io"]
+              resources: ["nodes", "pods"]
+              verbs: ["get", "list"]
+
+  - it: keeps the service account token off by default
+    template: templates/serviceaccount.yaml
+    asserts:
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+
+  - it: mounts no service account token without the kubernetes collector
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.kubernetes: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.automountServiceAccountToken
