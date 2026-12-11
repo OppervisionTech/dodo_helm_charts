@@ -183,6 +183,16 @@ tests:
       - failedTemplate:
           errorPattern: 'podSecurityContext\.runAsUser must be a non-negative integer'
 
+  - it: refuses a uid above 2147483647
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext:
+        runAsNonRoot: true
+        runAsUser: 2147483648
+    asserts:
+      - failedTemplate:
+          errorPattern: 'podSecurityContext\.runAsUser must be a non-negative integer up to 2147483647'
+
   - it: refuses a boolean uid
     template: templates/daemonset.yaml
     set:
