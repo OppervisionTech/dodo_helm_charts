@@ -364,3 +364,4 @@ Mesmo ambiente da HU290: k3s `rancher/k3s:v1.37.3-k3s1` (a imagem já está no D
   - a suíte `security_context_test.yaml` nasceu lá, já prevendo esta mudança de expectativas.
 - **Gate 1 (2026-12-11):** track Security-Critical aprovado, HU293.
 - **Medição (2026-12-11):** a fuga por `/proc/1/root` com `SYS_PTRACE` (item 9) mudou a recomendação do Gate 1 (Q1).
+- **Gate 2 (2026-12-11):** aprovado como está, com o D1 (root sem capabilities). Os quatro cards do Q2 foram criados no Backlog: a. SELinux (R1ZKgh81), b. `/var/log` (OYJl7sUU), c. diretórios de estado 0700 (mFDVq41C), d. dica do `get.sh` (yQbqrJcW).
