@@ -558,6 +558,46 @@ Dois revisores: A (correção) e B (segurança). A severidade segue a triagem da
 
 **Mutação viva:** `value-toggle` (A), que condiciona o mount a um value inexistente (`identity.persist`). Nenhum teste seta esse value. O SAC3 e o D4 proíbem criar o value, e o review pega quem o criar.
 
+### Rodada 2 (2026-12-10)
+
+Os dois revisores confirmaram o B-1 resolvido e não acharam nada bloqueante ou importante novo. Todos os achados abaixo são menores.
+
+- **N-2 (B): testes de privilégio que ainda passavam.**
+  - Decisão: o render guard fixa subjects e roleRef do ClusterRoleBinding. Com `workflows.allowScripts`, fixa também os labels de Pod Security restricted do Namespace, as rules do Role e o RoleBinding. Há `failedTemplate` para `kube-system`, `default` e o namespace do release.
+  - Commit: `ff98439`. W1, W2, W3 e W6 passavam e agora falham.
+  - W4 (Secret com `readOnly: false`) segue vivo, aceito como inócuo: o kubelet monta Secret só para leitura de qualquer forma.
+- **Item 3 (A): values nunca variados.**
+  - Decisão: o caso único do revisor A, com todas as outras configurações fora do padrão ao mesmo tempo.
+  - Commit: `e0469af`. `if-np-enabled`, `if-sa-create`, `if-no-enrollmentca`, `if-k8s-collector` e `if-no-tolerations` passavam e agora falham.
+- **N-1 (B): caminho não canônico.**
+  - Decisão: o SAC7 recusa origem com `//`, com componente `.` ou `..`, ou com barra no fim.
+  - Commit: `e406006`. S4, S5 e S6 passavam com a suíte do SAC7 sozinha; S11 passava até com a suíte completa. Agora as quatro falham, inclusive só com o SAC7.
+  - O guard genérico no template (normalizar com `clean` e falhar por prefixo) fica para o card do B2.
+- **N2 (A): nome da suíte do SAC4.**
+  - Decisão: "aegis-agent host access and privileges (render guard)", com um cabeçalho que diz que a suíte é um snapshot de propósito e exige atualização consciente, com revisão de segurança.
+  - Commit: `fc7144f`. Nenhuma asserção mudou.
+- **Item 2 (A), N-3 (B) e N1 (A): documentação.** Commits `fbf0a32` (README e `values.yaml`) e `d659a9a` (story):
+  - versões "agent 0.3.0 a 0.3.6": na 0.2.x o fallback já ficava no volume `buffer`;
+  - aviso de que symlink, FIFO ou arquivo grande no `host-id` não são recusados até a release do agent com a HU287;
+  - allowlist com as duas entradas exatas, nunca um pai comum, `readOnly: false` no Gatekeeper, Gatekeeper e Kyverno citados e o PSP fora;
+  - sintoma, como conferir e `helm upgrade --wait`;
+  - arquivo de 0 bytes: apagar só se continuar vazio ou com o pod parado no nó;
+  - T2 com os dois diretórios.
+- **M-2 (B): volume montado também com machine-id.**
+  - Decisão: aceito, sem mudança. Um `/etc/machine-id` vazio no nó passa no `type: File` e leva o agent ao fallback (D2).
+  - Com o B-1 corrigido, montar sempre custa um diretório vazio, root 0755, no nó.
+- **`value-toggle` (A): aceito.** A mutação depende de um value que não existe.
+  - Melhoria futura, fora do escopo: um `values.schema.json` com `additionalProperties: false` recusaria values desconhecidos como `identity.persist`.
+- **N-4 (B): validação com o caminho novo.** V2 e V4 repetidos no k3s e aprovados. Commit: `7908502`; detalhes em "Resultado da validação".
+- **Fora do PR:** o revisor A mostrou que o #66 já está superado pelo `main` (`780939f`). A colisão de versão fica com a sessão principal.
+
+**Mutações no HEAD da entrega**, scripts dos revisores adaptados à worktree:
+- A, rodada 1: 20 de 21 mortas. Viva: `value-toggle`.
+- A, rodada 2: 39 de 40 mortas. Viva: `value-toggle`.
+- B, rodada 1: 10 de 10 mortas.
+- B, rodada 2, suíte completa: 17 de 18 mortas. Viva: W4, aceita.
+- B, rodada 2, série S só com o SAC7: 10 de 11 mortas. Viva: S7, com o buffer em `/var/log`, mesma origem do `varlog` somente leitura. A suíte completa a mata pelo render guard. O SAC7 só conhece as origens fixas do chart; o guard genérico é do card do B2.
+
 ---
 
 ## Story History
@@ -621,6 +661,15 @@ Dois revisores: A (correção) e B (segurança). A severidade segue a triagem da
   - as suítes foram endurecidas: 27 testes, as 10 mutações do B e 20 de 21 do A mortas;
   - `.helmignore` ancorado, troubleshooting do arquivo vazio, comentários neutros, T1, T3 e T4 ajustados;
   - três itens fora do escopo ficaram só registrados.
+- **2026-12-10, review adversarial, rodada 2** (detalhes em "Review adversarial"):
+  - B-1 confirmado resolvido pelos dois revisores; só achados menores;
+  - render guard com bindings, Role e namespaces de workflow;
+  - caso com todos os values fora do padrão e SAC7 com origem canônica;
+  - suíte do SAC4 renomeada;
+  - documentação de versões, allowlist e arquivo vazio;
+  - V2 e V4 repetidos no k3s com o caminho novo;
+  - M-2 e `value-toggle` aceitos;
+  - 35 testes.
 
 ---
 
