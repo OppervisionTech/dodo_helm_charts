@@ -1,0 +1,283 @@
+# HU290: the agent keeps its generated host id in /var/lib/aegis/host-id
+# (FALLBACK_HOST_ID_PATH in dodo_agent). The chart must always back that
+# directory with a per-node hostPath, whatever the other settings are.
+suite: aegis-agent host identity persisted on the node (HU290)
+# daemonset.yaml includes configmap.yaml (checksum/config), so both are
+# loaded; every test asserts on the DaemonSet only.
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  # AC1
+  - it: mounts the host identity directory without the node machine-id
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /var/lib/aegis
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+            hostPath:
+              path: /var/lib/aegis-agent-identity
+              type: DirectoryOrCreate
+      # No machine-id volume or mount at all, whatever its type or options.
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: machine-id
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: machine-id
+          any: true
+
+  # AC2
+  - it: mounts the host identity directory next to the node machine-id
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /var/lib/aegis
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+            hostPath:
+              path: /var/lib/aegis-agent-identity
+              type: DirectoryOrCreate
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: machine-id
+            mountPath: /etc/machine-id
+            readOnly: true
+
+  # AC3 and SAC1: privileged x machine-id
+  - it: keeps the host identity volume when privileged, without machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      identity.mountHostMachineId: false
+    asserts: &identity
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /var/lib/aegis
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+            hostPath:
+              path: /var/lib/aegis-agent-identity
+              type: DirectoryOrCreate
+      # Nothing else at /var/lib/aegis, and nothing mounted inside it that
+      # would shadow the identity file.
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            mountPath: /var/lib/aegis
+          any: true
+          count: 1
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.mountPath =~ /^\/var\/lib\/aegis\/./)]
+
+  - it: keeps the host identity volume when privileged, with machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      identity.mountHostMachineId: true
+    asserts: *identity
+
+  - it: keeps the host identity volume when not privileged, without machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: false
+      identity.mountHostMachineId: false
+    asserts: *identity
+
+  - it: keeps the host identity volume when not privileged, with machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: false
+      identity.mountHostMachineId: true
+    asserts: *identity
+
+  # AC3 and SAC1: the identity never follows the buffer onto a PVC
+  - it: keeps the host identity on a hostPath when the buffer is a PVC
+    template: templates/daemonset.yaml
+    set:
+      buffer.type: pvc
+      identity.mountHostMachineId: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /var/lib/aegis
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+            hostPath:
+              path: /var/lib/aegis-agent-identity
+              type: DirectoryOrCreate
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: buffer
+            persistentVolumeClaim:
+              claimName: RELEASE-NAME-aegis-agent-buffer
+
+  # AC3: the environment values files
+  - it: keeps the host identity volume with the staging values
+    template: templates/daemonset.yaml
+    values:
+      - ../values-staging.yaml
+    asserts: *identity
+
+  - it: keeps the host identity volume with the prod values
+    template: templates/daemonset.yaml
+    values:
+      - ../values-prod.yaml
+    asserts: *identity
+
+  # AC3: the settings real installs use. The endpoints are placeholders.
+  - it: keeps the host identity volume with self-enrollment (install script flags)
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      apiKey.secretName: agent-api-key
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts: *identity
+
+  - it: keeps the host identity volume with a static TLS secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      tls.secretName: agent-tls
+    asserts: *identity
+
+  - it: keeps the host identity volume with the logs collector
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+    asserts: *identity
+
+  - it: keeps the host identity volume with workflow scripts allowed
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: true
+    asserts: *identity
+
+  # SAC2: one mount, in the agent container only, nothing else on it
+  - it: mounts the host identity once, in the only container, without init containers
+    template: templates/daemonset.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: host-identity
+          any: true
+          count: 1
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: host-identity
+          any: true
+          count: 1
+      - notExists:
+          path: spec.template.spec.initContainers
+
+  # SAC3: no value moves the node path
+  - it: keeps the node path fixed whatever the other paths and names are
+    template: templates/daemonset.yaml
+    release:
+      name: other
+      namespace: elsewhere
+    set:
+      nameOverride: renamed
+      fullnameOverride: fully-renamed
+      buffer.hostPath: /etc
+      agent.bufferPath: /etc/aegis-buffer
+      identity.mountHostMachineId: false
+    asserts: *identity
+
+  # SAC7: no writable hostPath nests with another hostPath. The container
+  # could swap a directory inside a writable tree for a symlink, and the
+  # kubelet follows it when it mounts the nested path on the next start. The
+  # writable mounts are buffer and host-identity (the first assert pins that:
+  # a mount without readOnly, or with readOnly false, is writable);
+  # their node paths are /var/lib/aegis-agent and /var/lib/aegis-agent-identity,
+  # siblings, since prefixes are whole path components. Every other hostPath
+  # must be neither inside them nor one of their parents (/, /var, /var/lib).
+  # Every node path must also be canonical (no //, no . or .. component, no
+  # trailing slash): /var/lib//aegis-agent/x is still inside the buffer, and
+  # the prefix checks above only see the written form.
+  - it: keeps every writable hostPath apart from the other hostPaths
+    template: templates/daemonset.yaml
+    asserts: &noOverlap
+      - notExists:
+          path: spec.template.spec.volumes[?(@.hostPath.path =~ /(\/\/|\/\.\.?(\/|$)|.\/$)/)]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?((!@.readOnly || @.readOnly != true) && @.name != "buffer" && @.name != "host-identity")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.hostPath.path =~ /^\/var\/lib\/aegis-agent(-identity)?\/./)]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.hostPath.path =~ /^\/(var(\/lib)?)?\/?$/)]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.hostPath.path =~ /^\/var\/lib\/aegis-agent\/?$/ && @.name != "buffer")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.hostPath.path =~ /^\/var\/lib\/aegis-agent-identity\/?$/ && @.name != "host-identity")]
+
+  - it: keeps every writable hostPath apart when privileged, without machine-id
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      identity.mountHostMachineId: false
+    asserts: *noOverlap
+
+  - it: keeps every writable hostPath apart with logs, TLS and workflow scripts
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+      tls.secretName: agent-tls
+      workflows.allowScripts: true
+    asserts: *noOverlap
+
+  # Every other optional setting away from its default at once.
+  - it: keeps the host identity volume with every other setting flipped
+    template: templates/daemonset.yaml
+    set:
+      gitSha: abc123
+      image.tag: "9.9.9"
+      extraAnnotations: {a: b}
+      networkPolicy.enabled: false
+      serviceAccount.create: false
+      serviceAccount.name: existing-sa
+      agent.collectors.kubernetes: false
+      enrollmentCA.secretName: private-ca
+      tolerateMasters: true
+      tolerations: [{operator: Exists}]
+      nodeSelector: {kubernetes.io/os: linux}
+      updateStrategy.type: OnDelete
+      agent.disableHealthChecks: true
+      workflows.allowHttp: true
+      workflows.httpAllow: [api.example.com]
+      agent.ingestorEndpoint: ingest.example.com:443
+      apiKey.secretName: agent-api-key
+    asserts: *identity

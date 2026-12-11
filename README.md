@@ -158,6 +158,74 @@ Docker Hub, público. Para publicar uma nova versão, dispare o workflow `helm-p
 (GitHub Actions → Helm Publish (OCI) → Run workflow) depois de dar bump no `version` do
 `Chart.yaml`.
 
+### Upgrade do `aegis-agent` para 0.3.8: identidade do host persistida
+
+A partir do chart 0.3.8, o diretório onde o agent guarda a identidade do host
+que ele gera, `/var/lib/aegis` no container, fica num hostPath do nó:
+`/var/lib/aegis-agent-identity`. Antes, em nós sem `/etc/machine-id` visível
+no container (`identity.mountHostMachineId: false`, ou um `/etc/machine-id`
+vazio no nó), cada restart do container gerava uma identidade nova, e o host
+aparecia de novo no servidor.
+
+O caminho fica ao lado de `/var/lib/aegis-agent`, não dentro dele. Se o
+cluster restringe hostPath por allowlist (Gatekeeper, Kyverno ou outra
+política de admissão):
+
+- Libere as duas entradas exatas, `/var/lib/aegis-agent` e
+  `/var/lib/aegis-agent-identity`. Nunca libere um pai comum como
+  `/var/lib`: qualquer pod poderia montar o estado do kubelet e do runtime.
+- No Gatekeeper (`allowedHostPaths`), as duas entradas precisam de
+  `readOnly: false`, porque o agent grava nelas. Uma entrada só com o
+  prefixo `/var/lib/aegis-agent` não cobre o caminho novo, porque o
+  Gatekeeper compara o prefixo por componente do caminho.
+- Sem a liberação, o pod do agent é recusado na admissão: o nó fica sem
+  agent e o rollout do DaemonSet para. Confira com
+  `kubectl rollout status ds/<daemonset>` e com os eventos do DaemonSet
+  (`kubectl describe ds/<daemonset>`). O nome é `<release>-aegis-agent`, ou
+  só o nome do release quando ele já contém `aegis-agent`.
+- Faça o upgrade com `helm upgrade --wait`, para o Helm esperar o rollout e
+  falhar se ele parar.
+
+O que acontece no upgrade:
+
+- **Nós com `/etc/machine-id` montado** (o padrão): nada muda. O diretório
+  novo fica vazio.
+- **Nós sem machine-id em que um agent anterior à v0.3.0 já rodou:** no
+  primeiro início, o agent copia a identidade antiga
+  (`/var/lib/aegis-agent/host-id`) para o caminho novo e continua o mesmo
+  host.
+- **Demais nós sem machine-id:** o primeiro início com o 0.3.8 gera a
+  identidade que o nó mantém daí em diante. É a última troca de host. A vaga
+  do plano acompanha o agent e não duplica.
+- **Com agent 0.3.0 a 0.3.6** (o `appVersion` do chart é 0.3.4): o
+  servidor continua com o `host_id` do primeiro enrollment até a renovação do
+  certificado, enquanto a telemetria já leva o id novo. Com 0.2.x a
+  identidade já ficava no volume do buffer, e nada muda.
+- **Com agent 0.3.0 a 0.3.6** (o padrão do chart), um `host-id` trocado por
+  symlink, FIFO ou arquivo grande não é recusado. Isso só fecha com a release
+  do agent que trouxer a leitura endurecida da identidade (HU287 no
+  `dodo_agent`).
+
+Não há passo manual de migração. Copiar arquivos como root para dentro dos
+diretórios que o container do agent controla não é seguro: `cp` e `chmod`
+seguem um symlink plantado ali e gravariam em outro arquivo do nó.
+
+Os diretórios `/var/lib/aegis-agent-identity` e `/var/lib/aegis-agent` não
+devem ir para imagens ou snapshots de nó, nem ser copiados entre nós: nós com
+a mesma identidade aparecem como um host só. Apagar
+`/var/lib/aegis-agent-identity` faz o nó aparecer como host novo.
+
+#### Troubleshooting da identidade
+
+- **O pod não sobe com "persisted host identity is empty"**, e
+  `/var/lib/aegis-agent-identity/host-id` tem 0 bytes no nó: com agent
+  0.3.0 a 0.3.6, o arquivo fica vazio quando o disco enche ou o processo morre entre
+  a criação do arquivo e a gravação do id. Um arquivo vazio nunca guardou
+  identidade. Apague-o (`rm /var/lib/aegis-agent-identity/host-id`) só se
+  ele continuar com 0 bytes depois de alguns segundos, ou com o pod do agent
+  parado naquele nó: outro release no mesmo nó pode estar no meio da
+  gravação. O próximo início gera a identidade, ou migra a antiga, se houver.
+
 ## Conventions
 
 - One chart per service (no umbrella chart)

@@ -100,6 +100,12 @@ spec:
             # (see apiKey.secretName in values.yaml) are all writable
             - name: buffer
               mountPath: /var/lib/aegis-agent
+            # Without a machine-id the agent generates its host identity once
+            # and keeps it in /var/lib/aegis/host-id, a path fixed by the
+            # agent. Always mounted, whatever the identity and buffer
+            # settings, so a container restart is not a new host.
+            - name: host-identity
+              mountPath: /var/lib/aegis
             {{- if .Values.identity.mountHostMachineId }}
             # The node's own machine-id: the agent's host identity survives pod
             # restarts and reinstalls (one host, one entry in Hosts).
@@ -186,6 +192,15 @@ spec:
             path: /etc/machine-id
             type: File
         {{- end }}
+        # Per node by design: never the buffer PVC (nodes sharing it would
+        # report as one host), and a fixed path with no value. A sibling of
+        # the buffer directory, never inside it: the container writes there
+        # and could replace a nested directory with a symlink that the
+        # kubelet would follow when mounting it.
+        - name: host-identity
+          hostPath:
+            path: /var/lib/aegis-agent-identity
+            type: DirectoryOrCreate
         - name: buffer
           {{- if eq .Values.buffer.type "hostPath" }}
           hostPath:
