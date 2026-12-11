@@ -138,19 +138,21 @@ enrollment:
 #
 # Without a machine-id (or with an empty one) the agent generates a host id
 # once and keeps it in /var/lib/aegis/host-id. The chart always maps that
-# directory to the node's /var/lib/aegis-agent/host-identity (hostPath, fixed
-# path, no value), so restarts and upgrades keep the same host. Keep that
+# directory to the node's /var/lib/aegis-agent-identity (hostPath, fixed
+# path, no value), so restarts and upgrades keep the same host. It sits next
+# to /var/lib/aegis-agent, not inside it: a hostPath allowlist needs both
+# paths (a /var/lib/aegis-agent prefix may not cover it). Keep that
 # directory owned by root only, out of node images and snapshots, and never
 # copy it between nodes: nodes sharing it report as one host. Deleting it
 # makes the node a new host on the server.
 #
-# Upgrading from chart 0.3.7 or older on nodes without a machine-id: the first
-# start after the upgrade picks a new host id, once (one re-enrollment per
-# node). To keep the id the server already knows (self-enrollment only),
-# before upgrading copy /var/lib/aegis-agent/certs/host-id to
-# /var/lib/aegis-agent/host-identity/host-id on each node: a regular file
-# owned by root with mode 0600, in a root-owned 0755 directory. Use cp, never
-# a symlink or a hard link.
+# Upgrading from chart 0.3.7 or older: nodes with a machine-id do not change.
+# Nodes without one keep their id when an agent older than 0.3.0 left
+# /var/lib/aegis-agent/host-id (the agent migrates it); otherwise the first
+# start with this chart generates the id they keep from then on. With agent
+# 0.3.6 or older, the server keeps the host id of the first enrollment until
+# the certificate is renewed, while telemetry already carries the new one.
+# There is no manual migration step.
 identity:
   mountHostMachineId: true
 

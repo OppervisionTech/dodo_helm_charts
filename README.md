@@ -160,34 +160,51 @@ Docker Hub, público. Para publicar uma nova versão, dispare o workflow `helm-p
 
 ### Upgrade do `aegis-agent` para 0.3.8: identidade do host persistida
 
-A partir do chart 0.3.8 (HU290), o diretório onde o agent guarda a identidade
-do host que ele gera, `/var/lib/aegis` no container, fica num hostPath do nó:
-`/var/lib/aegis-agent/host-identity`. Antes, em nós sem `/etc/machine-id`
-visível no container (`identity.mountHostMachineId: false`, ou um
-`/etc/machine-id` vazio no nó), cada restart do container gerava uma
-identidade nova: o host aparecia de novo no servidor e o agent refazia o
-enrollment.
+A partir do chart 0.3.8, o diretório onde o agent guarda a identidade do host
+que ele gera, `/var/lib/aegis` no container, fica num hostPath do nó:
+`/var/lib/aegis-agent-identity`. Antes, em nós sem `/etc/machine-id` visível
+no container (`identity.mountHostMachineId: false`, ou um `/etc/machine-id`
+vazio no nó), cada restart do container gerava uma identidade nova, e o host
+aparecia de novo no servidor.
 
-- **Nós com `/etc/machine-id` montado** (o padrão): nada muda.
-- **Nós sem machine-id:** o primeiro início depois do upgrade escolhe uma
-  identidade nova, uma única vez (um re-enrollment por nó). Depois disso, ela
-  não muda mais. A vaga do plano acompanha o agent e não duplica.
-- **Para manter a identidade que o servidor já conhece** (só com
-  self-enrollment), antes do upgrade copie, em cada nó, o registro do último
-  enrollment para o caminho novo:
+O caminho fica ao lado de `/var/lib/aegis-agent`, não dentro dele. Se o
+cluster restringe hostPath por allowlist (Gatekeeper, Kyverno ou outra
+política), libere também `/var/lib/aegis-agent-identity`. Uma regra com o
+prefixo `/var/lib/aegis-agent` pode não cobri-lo: o PSP e o Gatekeeper
+comparam o prefixo por componente do caminho.
 
-  ```bash
-  install -d -o root -g root -m 0755 /var/lib/aegis-agent/host-identity
-  cp /var/lib/aegis-agent/certs/host-id /var/lib/aegis-agent/host-identity/host-id
-  chown root:root /var/lib/aegis-agent/host-identity/host-id
-  chmod 0600 /var/lib/aegis-agent/host-identity/host-id
-  ```
+O que acontece no upgrade:
 
-  O arquivo precisa ser regular: nunca um symlink nem um hard link.
+- **Nós com `/etc/machine-id` montado** (o padrão): nada muda. O diretório
+  novo fica vazio.
+- **Nós sem machine-id em que um agent anterior à v0.3.0 já rodou:** no
+  primeiro início, o agent copia a identidade antiga
+  (`/var/lib/aegis-agent/host-id`) para o caminho novo e continua o mesmo
+  host.
+- **Demais nós sem machine-id:** o primeiro início com o 0.3.8 gera a
+  identidade que o nó mantém daí em diante. É a última troca de host. A vaga
+  do plano acompanha o agent e não duplica.
+- **Com agent 0.3.6 ou anterior** (o `appVersion` do chart é 0.3.4): o
+  servidor continua com o `host_id` do primeiro enrollment até a renovação do
+  certificado, enquanto a telemetria já leva o id novo.
 
-O diretório `/var/lib/aegis-agent` não deve ir para imagens ou snapshots de
-nó, nem ser copiado entre nós: nós com a mesma identidade aparecem como um
-host só. Apagar `host-identity` faz o nó aparecer como host novo.
+Não há passo manual de migração. Copiar arquivos como root para dentro dos
+diretórios que o container do agent controla não é seguro: `cp` e `chmod`
+seguem um symlink plantado ali e gravariam em outro arquivo do nó.
+
+Os diretórios `/var/lib/aegis-agent-identity` e `/var/lib/aegis-agent` não
+devem ir para imagens ou snapshots de nó, nem ser copiados entre nós: nós com
+a mesma identidade aparecem como um host só. Apagar
+`/var/lib/aegis-agent-identity` faz o nó aparecer como host novo.
+
+#### Troubleshooting da identidade
+
+- **O pod não sobe com "persisted host identity is empty"**, e
+  `/var/lib/aegis-agent-identity/host-id` tem 0 bytes no nó: com agents
+  0.3.x, o arquivo fica vazio quando o disco enche ou o processo morre entre
+  a criação do arquivo e a gravação do id. Um arquivo vazio nunca guardou
+  identidade: apague-o (`rm /var/lib/aegis-agent-identity/host-id`). O
+  próximo início gera a identidade, ou migra a antiga, se houver.
 
 ## Conventions
 
