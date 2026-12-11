@@ -343,6 +343,48 @@ Mesmo ambiente da HU290: k3s `rancher/k3s:v1.37.3-k3s1` (a imagem já está no D
 
 ---
 
+## Resultado da implementação (2026-12-11)
+
+Ambiente: Helm 3.19 local e helm-unittest v0.6.2, a versão do CI. O plugin veio do release oficial, com o sha256 conferido com o `helm-unittest-checksum.sha` do release, e ficou numa pasta de plugins isolada, sem mexer na configuração global. O `helm dependency build` rodou com `--skip-refresh`.
+
+- **RED** (`3408822`), em `main`: 24 falhas e 1 erro, 37 passando.
+  - As falhas têm o motivo certo: uid 65534 no lugar de 0, `runAsNonRoot: true`, `SYS_PTRACE`, e render onde a suíte espera recusa.
+  - O erro é um nil pointer do `main` quando o `podSecurityContext` inteiro falta.
+  - Os 5 casos novos que passam em `main` são de não-regressão: uid definido inline, ids nulos, capability em não-root e os dois do modo privilegiado.
+  - **Achado no RED:** com um id grande vindo de arquivo (float64), o `main` renderiza `fsGroup: 2e+09`, que o Kubernetes recusaria. O D2 resolve com a saída em `int64`.
+- **GREEN:**
+  - helpers em `eb75d88`. Sozinho, esse commit recusa o `values.yaml` antigo do agent, os padrões do 0.3.8, como o D5 prevê;
+  - values em `6133cfa`: 61 de 61 testes;
+  - caso do limite superior em `a1fcdcc`: 62 de 62 nas 3 suítes do agent.
+- **Caminhos fora do helm-unittest** (`helm template`):
+  - `--set` com int64 renderiza inteiro, inclusive `fsGroup=2000000000`;
+  - `--set-string` no uid e no `runAsNonRoot` é recusado;
+  - uid 2147483648 é recusado;
+  - `addCapabilities={SYS_PTRACE}` com root é recusado;
+  - `agent.privileged=true` com a mesma lista renderiza o contexto privilegiado de sempre;
+  - os values de staging e de prod renderizam.
+- **Mutações de controle**, sem commit: 10 de 10 derrubadas.
+  - default 65534 de volta: 10 falhas e 1 erro;
+  - `runAsNonRoot` fixo no container: 6;
+  - sem guard de capability: 6;
+  - sem validação de tipo: 3;
+  - sem guard de consistência: 3;
+  - `runAsNonRoot` nulo virando `false`: 6;
+  - sem limite superior: 1, só depois do teste do `a1fcdcc`; sem ele, a mutação sobrevivia;
+  - sem checagem de fração: 1;
+  - sem checagem de negativo: 2;
+  - uid comparado sem converter: 7 falhas e 1 erro.
+- **AC5**, `main` × branch, nos 22 charts que usam os helpers além do agent, com os values padrão e com `values/values-{dev,qa,prod}.yaml` (88 renders):
+  - 85 são idênticos byte a byte;
+  - os 3 restantes (`aegis-dashboard-bff` com prod, `aegis-otel-worker` e `aegis-portal` com o padrão) só diferem na anotação `aegisops.io/deploy-timestamp`, que vem da hora do render e mudou 1 s entre os dois lados.
+- **AC4** (agent, com o label `helm.sh/chart` e o `checksum/config` normalizados):
+  - privilegiado, com e sem machine-id, com `values-prod.yaml` mais privilegiado e com `values-staging.yaml`: idênticos;
+  - não privilegiado, padrão e `values-prod.yaml`: a diferença é só o security context (pod `runAsNonRoot: false`, uid, gid e fsGroup 0; container `runAsNonRoot: false`, sem o `add: SYS_PTRACE`).
+- **Checagens do CI, locais:**
+  - `yamllint` sem erro;
+  - `helm lint` nos 23 charts que usam os helpers;
+  - `helm package` do agent 0.3.9 com 13 arquivos e nenhum de `tests/`.
+
 ## Perguntas para o Gate 2
 
 - **Q1. D1 corrige a recomendação do Gate 1.** No Gate 1 eu propus root sem privileged com `SYS_PTRACE`. A medição do item 9 mostrou que essa combinação dá leitura e escrita na raiz do host. Esta story tira o `SYS_PTRACE` e recusa qualquer capability em container root. Perde-se `open_fds` dos processos não-root e a associação porta→processo no modo padrão.
