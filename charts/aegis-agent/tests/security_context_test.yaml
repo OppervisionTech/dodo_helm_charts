@@ -12,10 +12,11 @@
 #
 # Origin: HU290 (SAC4), which added the host identity volume without new
 # privileges.
-# runAsUser/runAsGroup/fsGroup 65534 in non-privileged mode is today's render,
-# not the intent of values.yaml (runAsUser: 0): the aegis.podSecurityContext
-# helper turns 0 into 65534 with `default`. That bug has its own card, which
-# will change these expectations on purpose.
+# HU293 changed the non-privileged context on purpose: root (uid/gid 0)
+# without any capability. Before, the helper turned runAsUser 0 into 65534 and
+# the agent could not write its state on the node. SYS_PTRACE is gone: a root
+# container with it reads and writes the host root through
+# /host/proc/<pid>/root, even with /proc mounted read-only.
 suite: aegis-agent host access and privileges (render guard)
 templates:
   - templates/daemonset.yaml
@@ -33,10 +34,10 @@ tests:
       - equal:
           path: spec.template.spec.securityContext
           value: &podNonPrivileged
-            runAsNonRoot: true
-            runAsUser: 65534
-            runAsGroup: 65534
-            fsGroup: 65534
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0
+            fsGroup: 0
             seccompProfile:
               type: RuntimeDefault
       - equal:
@@ -44,12 +45,10 @@ tests:
           value: &containerNonPrivileged
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
-            runAsNonRoot: true
+            runAsNonRoot: false
             capabilities:
               drop:
                 - ALL
-              add:
-                - SYS_PTRACE
       - equal:
           path: spec.template.spec.volumes
           value: &volumesWithoutMachineId

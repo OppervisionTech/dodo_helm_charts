@@ -1,0 +1,11 @@
+# The security values of chart 0.3.8 and older, which `helm upgrade
+# --reuse-values` brings back: root without runAsNonRoot, and SYS_PTRACE.
+podSecurityContext:
+  runAsNonRoot: null
+  runAsUser: 0
+  runAsGroup: 0
+  fsGroup: 0
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+  addCapabilities:
+    - SYS_PTRACE
