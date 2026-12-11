@@ -301,7 +301,7 @@ O prefixo é comparado por componente: `/var/lib/aegis-agent-identity` é irmão
 - `charts/aegis-agent/Chart.yaml` (versão 0.3.8)
 - `charts/aegis-agent/tests/host_identity_test.yaml` (novo)
 - `charts/aegis-agent/tests/security_context_test.yaml` (novo, acrescentado na implementação: guarda do SAC4 no helm-unittest)
-- `charts/aegis-agent/.helmignore` (novo, com `tests/`)
+- `charts/aegis-agent/.helmignore` (novo, com `/tests/` desde a rodada 1 do review)
 - `README.md` (nota de upgrade e troubleshooting da identidade na seção do chart público; o repo não tem CHANGELOG nem README por chart)
 
 Ficam como estão: `configmap.yaml`, `values-staging.yaml`, `values-prod.yaml`, `charts/_library`, CI e Makefile. Nenhum outro repo muda.
@@ -495,6 +495,49 @@ Na validação, contornei com `localhost:50051`, que o agent e o chart tratam co
 
 ---
 
+## Review adversarial
+
+### Rodada 1 (PR `dodo_helm_charts#73`, 2026-12-10)
+
+Dois revisores: A (correção) e B (segurança). A severidade segue a triagem da rodada. Cada teste novo foi provado com os scripts de mutação dos revisores, adaptados ao caminho novo e rodados contra a worktree.
+
+**Bloqueante**
+- **B-1 (B): hostPath da identidade dentro do hostPath gravável `buffer`.** Um container comprometido troca `/var/lib/aegis-agent/host-identity` por um symlink, e o kubelet monta o alvo com escrita no próximo início. Hoje não é explorável (B1), mas a correção do B1 armaria o escape. O T5(b) estava errado.
+  - Decisão: origem em `/var/lib/aegis-agent-identity`, irmã do buffer, com `DirectoryOrCreate` e o mesmo `mountPath`; SAC7 novo; allowlists de hostPath avisadas; k3s não repetido (nota em "Resultado da validação").
+  - Commits: `b0eab0f` (RED, 13 de 18 falham), `08d2584` (GREEN), `b244919` (values e README), `8fa0dea` (story).
+  - Mutações de caminho antigo, outro caminho aninhado, mesmo caminho do buffer e `/var/lib`: derrubam 22 de 27 testes cada, entre eles os 3 do SAC7.
+
+**Importantes**
+- **I-1 (B) e item 2 (A): o chart instala o agent 0.3.4, sem a HU287 nem o `8423bdc`.**
+  - Decisão: `appVersion` não muda neste PR.
+  - A ressalva de versão vai para o item 10, o impacto do upgrade, T5, T6, T8, T9 e o SAC5, e o V5 fica registrado como rodado com imagem da `develop`.
+  - O passo manual do Q2 sai do README e do `values.yaml`. **Desvio do Gate 2 (Q2)**, pelos motivos registrados em "Impacto do upgrade"; um script defensivo pode vir com a release do agent que trouxer a HU287 e o `8423bdc`.
+  - Commits: `b244919` e `8fa0dea`.
+- **I-3 (B): a suíte do SAC4 deixava passar 10 mutações.**
+  - Decisão: `equal` nas listas inteiras de volumes e mounts nas 4 combinações, caso sem `set`, rules do ClusterRole, spec da NetworkPolicy, token da ServiceAccount, `hostUsers` e `shareProcessNamespace`.
+  - Na reexecução, `!@.readOnly` do SAC7 não pegava `readOnly: false` (M2 e M9 passavam); o filtro foi corrigido.
+  - Commits: `d59f2e6` e `b78e030`. As 10 mutações do B passavam com 15 de 15 testes e agora falham, de 1 a 8 testes cada.
+- **Item 3 (A): faltavam as combinações reais de instalação.**
+  - Decisão: casos com as flags do script de instalação (endpoints de exemplo), `tls.secretName`, coletor de logs e `workflows.allowScripts`; a âncora `&identity` exige um único mount em `/var/lib/aegis` e nenhum dentro dele.
+  - Commit: `b925e4c`. As mutações `if-not-tls`, `if-not-apikey`, `if-no-workflows` e `volume-in-logs-if` passavam e agora falham; `dup-mountpath` e `shadow-file` caem também nesta suíte.
+
+**Menores**
+- **Item 4 (A): `.helmignore` sem âncora** tiraria `templates/tests/` do pacote. Decisão: `/tests/`. Commit: `09c3b08`, conferido numa cópia com `templates/tests/`.
+- **Item 5 (A): `host-id` de 0 bytes** com agent 0.3.x (disco cheio ou morte entre `create_new` e `write_all`). Decisão: troubleshooting no README (apagar o arquivo vazio). Commit: `b244919`.
+- **Item 6 (A): com `buffer.type: pvc`**, o legado vem da PVC e a migração copia o mesmo id para cada nó, agora de forma persistente. Decisão: registrado no T3; o B3 (card dWOqAaJK) resolve; o comportamento do `pvc` não muda. Commit: `8fa0dea`.
+- **Item 7 (A): o AC1 comparava o elemento inteiro do `machine-id`.** Decisão: `notContains` só pelo nome, com `any: true`. Commit: `7cf3eeb`; a mutação `machineid-fileorcreate` passa a derrubar o teste do AC1.
+- **M-1 (B): Pod Security não é padrão do Kubernetes.** Decisão: T1 e T4 tratam isso como premissa do cluster, não como mitigação do chart. Commit: `8fa0dea`.
+- **M-3 (B): referências internas nos comentários do template publicado.** Decisão: inglês neutro. Commit: `bb9578c`. Só comentário: o helm-unittest não vê comentários, então não houve RED; o `helm template` mostrava 3 ocorrências e agora 0.
+
+**Fora do escopo** (só registrados, sem mudança)
+- Colisão de versão com o PR #66, que também sobe para 0.3.8, e o publish que pula em silêncio versão já publicada (item 14): a sessão principal resolve a versão na hora do merge.
+- Imagem padrão `enzotrevisan9/dodo-agent`, de conta pessoal no Docker Hub: risco de cadeia de suprimento que já existia; pede card próprio.
+- `values-staging.yaml` e `values-prod.yaml` no pacote público: já existia.
+
+**Mutação viva:** `value-toggle` (A), que condiciona o mount a um value inexistente (`identity.persist`). Nenhum teste seta esse value. O SAC3 e o D4 proíbem criar o value, e o review pega quem o criar.
+
+---
+
 ## Story History
 
 - **2026-11-03, `dodo_agent#7` (`4e03613`, v0.3.0):** o fallback da identidade foi de `/var/lib/aegis-agent/host-id` para `/var/lib/aegis/host-id`, e o caminho antigo virou legado migrado. O chart não acompanhou (item 9).
@@ -550,6 +593,12 @@ Na validação, contornei com `localhost:50051`, que o agent e o chart tratam co
   - o V6 confirma o B1 e mostra que o modo não privilegiado também não subia no 0.3.7;
   - apareceu um achado novo, o B4: TLS desligado com endpoint fora de loopback derruba o agent;
   - o V7 fica com o dev.
+- **2026-12-10, review adversarial, rodada 1** (detalhes em "Review adversarial"):
+  - B-1 corrigido: a origem da identidade sai de dentro do `buffer` para `/var/lib/aegis-agent-identity`, com o SAC7;
+  - a ressalva da versão do agent foi registrada, e o passo manual do Q2 saiu (desvio do Gate 2);
+  - as suítes foram endurecidas: 27 testes, as 10 mutações do B e 20 de 21 do A mortas;
+  - `.helmignore` ancorado, troubleshooting do arquivo vazio, comentários neutros, T1, T3 e T4 ajustados;
+  - três itens fora do escopo ficaram só registrados.
 
 ---
 
