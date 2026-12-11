@@ -64,13 +64,16 @@
    - Nos nós onde um agent anterior à v0.3.0 rodou com o chart, o legado está no hostPath. O agent atual relê o legado a cada início e mantém a identidade.
    - Nos nós instalados já com v0.3.0 ou mais nova, não há legado, e a identidade muda a cada restart.
 10. **Re-enrollment por troca de host.** O enrollment guarda o `host_id` registrado em `<certs>/host-id` (`crates/agent-transport/src/enrollment.rs:206-213`, `:279`). No chart, esse arquivo é `/var/lib/aegis-agent/certs/host-id` e persiste. Um `host_id` diferente no boot dispara um enrollment novo (`POST /v1/enroll` com a API key).
+    - **Ressalva de versão (review, rodada 1).** Isso só existe na `develop` do `dodo_agent` (`8423bdc`), sem release.
+    - O chart instala o `appVersion` 0.3.4. Da v0.3.4 à v0.3.6 não há `certs/host-id` nem re-enrollment na troca de host.
+    - Com esses agents, o servidor mantém o `host_id` do primeiro enrollment até a renovação do certificado, enquanto os envelopes já mandam o id novo.
 
 ### Servidor (`dodo_ingestor` e `dodo_query_api`, `develop`)
 11. **A vaga acompanha o `agent_id`.**
     - O registro é um upsert por `agent_id` que troca o `host_id` da linha (`dodo_ingestor`, `internal/postgres/client.go:183-191`).
     - A contagem de vagas, `COUNT(DISTINCT COALESCE(host_id, agent_id))` sobre os agents ativos (`client.go:447-450`), deixa de fora a linha do próprio agent (`:441`, `:485`). O uso no `dodo_query_api` conta igual (`internal/usage/usage.go:221`).
     - Como o chart persiste o `agent_id` no hostPath, um `host_id` novo move a vaga do agent em vez de ocupar outra. Isso vale também no limite do plano em modo enforce.
-    - O que acontece a cada restart: um enrollment, e o host aparece com outro `host_id`. Séries, inventário e lista de hosts recomeçam, e o `host_id` anterior fica só no histórico.
+    - O que acontece a cada restart: um enrollment, e o host aparece com outro `host_id`. Séries, inventário e lista de hosts recomeçam, e o `host_id` anterior fica só no histórico. O enrollment por troca de host depende do `8423bdc` (develop); com agent 0.3.4 a 0.3.6, veja a ressalva do item 10.
     - Uma vaga fica presa só quando o `agent_id` também se perde, por exemplo com o diretório do nó apagado. Nesse caso, a linha antiga continua ativa, com o outro `host_id`.
 
 ### Staging (referência)
@@ -88,14 +91,14 @@
 | # | Decisão | Justificativa | Referência |
 |---|---------|---------------|------------|
 | D1 | **Só chart. O `dodo_agent` não muda.** O chart monta um volume persistente no diretório onde o agent já grava a identidade (`/var/lib/aegis`) | O caminho fixo é contrato do agent (item 7), e a HU287 vetou torná-lo configurável. A migração do legado existe desde a v0.3.0. A correção chega a quem usa o chart publicado com o agent atual, sem release nova. Alternativa rejeitada: um `host_id_path` ou `DODO_HOST_ID_PATH` no agent. Seria mudança Security-Critical num repo público, contrariaria a HU287, exigiria release e bump do `appVersion` e só valeria para agents novos | `templates/daemonset.yaml` |
-| D2 | **Volume próprio `host-identity`:** `hostPath` `/var/lib/aegis-agent/host-identity`, `type: DirectoryOrCreate`, montado em `/var/lib/aegis`, gravável, sem `subPath` e sem `mountPropagation`. Fica fora de qualquer `if`: vale com `mountHostMachineId` `true` ou `false`, `privileged` `true` ou `false` e `buffer.type` `hostPath` ou `pvc` | Entre os volumes possíveis num DaemonSet, o hostPath é o único que fica no nó e sobrevive à recriação do pod. Separado do `buffer`, ele continua no nó mesmo com `buffer.type: pvc`, e só o diretório da identidade aparece em `/var/lib/aegis`, sem a chave privada nem o buffer. Com o configmap do chart, o agent só grava em `/var/lib/aegis` o `host-id` e o temporário da publicação; `agent_id`, certificados e buffer vão para `/var/lib/aegis-agent`. Fica presente também com machine-id, porque um `/etc/machine-id` vazio no nó (imagem ainda não inicializada) passa no `type: File` e leva o agent para o fallback | `templates/daemonset.yaml` |
-| D3 | **Alternativas de volume rejeitadas** | `subPath` do volume `buffer`: com `buffer.type: pvc`, a identidade iria para um volume visto por vários nós (T3), e `subPath` em volume gravável pelo container tem histórico de escape por symlink (CVE-2017-1002101, CVE-2021-25741). O mesmo volume `buffer` montado também em `/var/lib/aegis`, para unificar os caminhos: tem o mesmo acoplamento ao `pvc` e expõe certificados, chave e buffer num segundo caminho, onde cairia todo caminho padrão do agent que o configmap não sobrescreve. Mover o volume para `/var/lib/aegis` e trocar os caminhos do configmap: unificaria com Docker e staging, mas muda o `agent.bufferPath` (API de values) e os caminhos de quem já tem o chart, com mais risco de upgrade para o mesmo ganho; fica como refactor possível junto com o B2. hostPath `/var/lib/aegis` do nó: é o diretório do agent instalado como serviço pelo `get.sh` (chave privada, `agent_id`, buffer, dono `aegis-agent`, UMask 0077), e o pod leria e alteraria o estado de outra instalação. `emptyDir`: some com o pod. PVC por nó: o DaemonSet não tem `volumeClaimTemplates`; seriam necessários um provisionador local e uma PVC por nó, criadas fora do chart. `DODO_HOST_ID` pelo downward API (`spec.nodeName`): o nome do nó se repete entre clusters da mesma org (dois `worker-1` viram um host) e é reaproveitado quando o nó é recriado; além disso, o env vem antes do `/etc/machine-id` na precedência e trocaria a identidade de todos os nós que hoje usam o machine-id. Volume apontado para `/var/lib/aegis-agent/certs`, para que o `host-id` persistido seja o registro do enrollment e o upgrade não troque a identidade: acopla a identidade a um arquivo interno do enrollment, que o card do D9 da HU287 pode mudar | — |
-| D4 | **O caminho no nó é fixo, sem value, e o mesmo para todo release** | Um value permitiria apontar um hostPath gravável, montado num container root, para qualquer diretório do nó (`/etc`, `/root`). A base do chart já é fixa (`/var/lib/aegis-agent`, B2), e a identidade fica sob ela: backup, limpeza e reset do nó num lugar só. A identidade é do host, não da instalação: dois releases no mesmo nó devem mandar o mesmo `host_id`, e a publicação sem corrida da HU287 cobre dois agents iniciando juntos | SAC3 |
+| D2 | **Volume próprio `host-identity`:** `hostPath` `/var/lib/aegis-agent-identity`, `type: DirectoryOrCreate`, montado em `/var/lib/aegis`, gravável, sem `subPath` e sem `mountPropagation`. Fica fora de qualquer `if`: vale com `mountHostMachineId` `true` ou `false`, `privileged` `true` ou `false` e `buffer.type` `hostPath` ou `pvc`. **A origem é irmã de `/var/lib/aegis-agent`, nunca dentro dele** (review B-1, rodada 1: a primeira versão usava `/var/lib/aegis-agent/host-identity`, trocado no `08d2584`) | Dentro da árvore do `buffer`, que o container grava, um container comprometido trocaria o diretório por um symlink, e o kubelet montaria o alvo, qualquer diretório do nó, no próximo início (T5, SAC7). Fora dela, trocar a origem exige root no nó. Não é `/var/lib/aegis` do nó, que é do agent instalado como serviço (D3). Entre os volumes possíveis num DaemonSet, o hostPath é o único que fica no nó e sobrevive à recriação do pod. Separado do `buffer`, ele continua no nó mesmo com `buffer.type: pvc`, e só o diretório da identidade aparece em `/var/lib/aegis`, sem a chave privada nem o buffer. Com o configmap do chart, o agent só grava em `/var/lib/aegis` o `host-id` e o temporário da publicação; `agent_id`, certificados e buffer vão para `/var/lib/aegis-agent`. Fica presente também com machine-id, porque um `/etc/machine-id` vazio no nó (imagem ainda não inicializada) passa no `type: File` e leva o agent para o fallback | `templates/daemonset.yaml` |
+| D3 | **Alternativas de volume rejeitadas** | `subPath` do volume `buffer`: com `buffer.type: pvc`, a identidade iria para um volume visto por vários nós (T3), e `subPath` em volume gravável pelo container tem histórico de escape por symlink (CVE-2017-1002101, CVE-2021-25741). O mesmo volume `buffer` montado também em `/var/lib/aegis`, para unificar os caminhos: tem o mesmo acoplamento ao `pvc` e expõe certificados, chave e buffer num segundo caminho, onde cairia todo caminho padrão do agent que o configmap não sobrescreve. Mover o volume para `/var/lib/aegis` e trocar os caminhos do configmap: unificaria com Docker e staging, mas muda o `agent.bufferPath` (API de values) e os caminhos de quem já tem o chart, com mais risco de upgrade para o mesmo ganho; fica como refactor possível junto com o B2. hostPath `/var/lib/aegis` do nó: é o diretório do agent instalado como serviço pelo `get.sh` (chave privada, `agent_id`, buffer, dono `aegis-agent`, UMask 0077), e o pod leria e alteraria o estado de outra instalação. `emptyDir`: some com o pod. PVC por nó: o DaemonSet não tem `volumeClaimTemplates`; seriam necessários um provisionador local e uma PVC por nó, criadas fora do chart. `DODO_HOST_ID` pelo downward API (`spec.nodeName`): o nome do nó se repete entre clusters da mesma org (dois `worker-1` viram um host) e é reaproveitado quando o nó é recriado; além disso, o env vem antes do `/etc/machine-id` na precedência e trocaria a identidade de todos os nós que hoje usam o machine-id. Volume apontado para `/var/lib/aegis-agent/certs`, para que o `host-id` persistido seja o registro do enrollment e o upgrade não troque a identidade: acopla a identidade a um arquivo interno do enrollment, que o card do D9 da HU287 pode mudar. Origem dentro de `/var/lib/aegis-agent` (`/var/lib/aegis-agent/host-identity`, a primeira versão desta HU): fica numa árvore que o container grava, e um symlink no lugar do diretório faz o kubelet montar outro diretório do nó (B-1, T5) | — |
+| D4 | **O caminho no nó é fixo, sem value, e o mesmo para todo release** | Um value permitiria apontar um hostPath gravável, montado num container root, para qualquer diretório do nó (`/etc`, `/root`). A base do chart já é fixa (`/var/lib/aegis-agent`, B2). A identidade fica ao lado dela, não sob ela (D2, B-1): backup, limpeza e reset do nó passam a cobrir dois diretórios, e o argumento anterior de "tudo num lugar só" deixa de valer. **Allowlists de hostPath:** o caminho novo fica fora do prefixo `/var/lib/aegis-agent`, que pode estar liberado em políticas do cluster (no PSP e no Gatekeeper, o prefixo é comparado por componente do caminho); o operador precisa liberar `/var/lib/aegis-agent-identity` também (README e `values.yaml`). A identidade é do host, não da instalação: dois releases no mesmo nó devem mandar o mesmo `host_id`, e a publicação sem corrida da HU287 cobre dois agents iniciando juntos | SAC3 |
 | D5 | **Permissões e security context não mudam.** Nada de `chmod`, `chown`, initContainer nem imagem extra | Com `privileged: true`, o agent roda como root (`spc_t` em nós com SELinux) e grava no hostPath. Com `privileged: false`, o `readOnlyRootFilesystem: true` continua: o volume é a exceção gravável, e isso elimina o EROFS do item 8. O uid 65534 do B1 não grava no diretório que o kubelet cria (root, 0755), assim como hoje já não grava em `/var/lib/aegis-agent`; a correção do uid é o card do Q1 e não depende desta HU. O arquivo nasce 0600 (HU287 D6). Em nós com SELinux enforcing, só o modo privilegiado grava sob `/var/lib`, limitação que o volume atual já tem | SAC4 |
 | D6 | **Legado** | O legado que o agent migra é `/var/lib/aegis-agent/host-id` (item 9). O chart mantém o volume `buffer` em `/var/lib/aegis-agent`, então o agent continua vendo o legado e o copia para `/var/lib/aegis/host-id` no primeiro início, agora persistido no nó. O legado fica onde está, porque o agent não o apaga. O `mountPath` do `buffer` não muda | AC5 |
-| D7 | **Upgrade sem migração automática, com um passo manual opcional** | Veja "Impacto do upgrade", abaixo. A vaga não duplica (item 11), e a troca de identidade acontece uma vez por nó afetado | Q2 |
-| D8 | **Teste com helm-unittest**, o primeiro teste de chart do repo: `charts/aegis-agent/tests/host_identity_test.yaml`. Casos: `mountHostMachineId` `true` e `false`; `privileged` `true` e `false`; `buffer.type: pvc`; `values-staging.yaml`; `values-prod.yaml`; values arbitrários para o SAC3. O `contains` usa o elemento exato, o que também prova que não há `subPath`, `readOnly` nem `mountPropagation` | O CI e o Makefile já rodam helm-unittest nos charts com `tests/` (item 13), então não precisa de job novo. O repo não usa `ct`, e um script com `yq`, como o `tests/staging-wiring.sh`, não roda no CI | `tests/` |
-| D9 | **`.helmignore` no chart, com `tests/`** | Sem ele, a suíte iria no pacote OCI público. É preciso conferir que o `helm unittest` continua achando a suíte e que o `helm package` não leva `tests/` | Task 5 |
+| D7 | **Upgrade sem migração automática e sem passo manual** | Veja "Impacto do upgrade", abaixo. A vaga não duplica (item 11), e a troca de identidade acontece uma vez por nó afetado. O passo manual opcional do Q2 saiu na rodada 1 do review (desvio do Gate 2; motivos em "Impacto do upgrade" e em "Review adversarial") | Q2 |
+| D8 | **Teste com helm-unittest**, o primeiro teste de chart do repo: `charts/aegis-agent/tests/host_identity_test.yaml`. Casos: `mountHostMachineId` `true` e `false`; `privileged` `true` e `false`; `buffer.type: pvc`; `values-staging.yaml`; `values-prod.yaml`; values arbitrários para o SAC3; na rodada 1 do review, as combinações reais de instalação (AC3) e o SAC7. O `contains` usa o elemento exato, o que também prova que não há `subPath`, `readOnly` nem `mountPropagation` | O CI e o Makefile já rodam helm-unittest nos charts com `tests/` (item 13), então não precisa de job novo. O repo não usa `ct`, e um script com `yq`, como o `tests/staging-wiring.sh`, não roda no CI | `tests/` |
+| D9 | **`.helmignore` no chart, com `/tests/`** | Sem ele, a suíte iria no pacote OCI público. É preciso conferir que o `helm unittest` continua achando a suíte e que o `helm package` não leva `tests/`. A âncora na raiz veio na rodada 1 do review (A, item 4): sem ela, o padrão casaria também `templates/tests/`, a convenção do `helm test` | Task 5 |
 | D10 | **Chart de 0.3.7 para 0.3.8, com `appVersion` igual** | É correção sem mudança de values. O publish pula versão já publicada (item 14) | `Chart.yaml` |
 
 ### Impacto do upgrade (D7)
@@ -104,15 +107,14 @@
 |----|--------------|---------------------------|--------|
 | Com `/etc/machine-id` montado (padrão) | Identidade = machine-id | Igual. O diretório novo fica vazio | Igual |
 | Sem machine-id, `privileged: true`, com legado no nó (agent anterior à v0.3.0 já rodou ali) | Estável: o agent relê o legado a cada início | O agent copia o legado para o volume. Mesma identidade, sem enrollment | Estável |
-| Sem machine-id, `privileged: true`, sem legado | Identidade nova a cada restart do container | Uma identidade nova, a última. Um enrollment por troca de host | Estável |
+| Sem machine-id, `privileged: true`, sem legado | Identidade nova a cada restart do container | Uma identidade nova, a última. Com agent que tenha o `8423bdc` (develop, sem release), um enrollment por troca de host. Com agent 0.3.4 a 0.3.6 (o `appVersion` padrão), sem enrollment: o servidor mantém o `host_id` do primeiro enrollment até a renovação do certificado, e os envelopes já mandam o novo | Estável |
 | Sem machine-id, `privileged: false` | O agent não sobe (EROFS do item 8 e B1 no `agent-id`) | Continua sem subir por causa do B1 | Depende do card do Q1 |
 
-- **Servidor** (item 11): no terceiro caso, o enrollment move a vaga do agent para o `host_id` novo. Enquanto o `agent_id` persistir, não sobra vaga a mais. O custo é um `POST /v1/enroll` por nó e o host com outro `host_id` uma última vez: séries e inventário recomeçam.
-- **Mitigação opcional, manual, por nó e antes do upgrade.** Só vale com self-enrollment.
-  - Copiar o id que o servidor já conhece, `/var/lib/aegis-agent/certs/host-id`, para `/var/lib/aegis-agent/host-identity/host-id`.
-  - O destino tem que ser um arquivo regular, de root, com modo 0600, feito com `cp` e `chmod`, nunca com symlink nem hard link. O diretório leva 0755, de root.
-  - O agent lê esse arquivo no primeiro início e não troca de host.
-  - O passo vai como nota de upgrade (Q2).
+- **Servidor** (item 11): no terceiro caso, com agent que tenha o `8423bdc`, o enrollment move a vaga do agent para o `host_id` novo. Enquanto o `agent_id` persistir, não sobra vaga a mais. O custo é um `POST /v1/enroll` por nó e o host com outro `host_id` uma última vez: séries e inventário recomeçam. Com agent 0.3.4 a 0.3.6 não há enrollment, e o `host_id` do servidor só muda na renovação do certificado (item 10).
+- **Sem passo manual** (desvio do Q2, rodada 1 do review). O passo de copiar `/var/lib/aegis-agent/certs/host-id` para o caminho novo saiu do `values.yaml` e do README, por dois motivos:
+  - com agent 0.3.6 ou anterior, `certs/host-id` não existe, então o `cp` falha, e não há re-enrollment na troca de host;
+  - com qualquer versão, os comandos rodam como root no nó e seguem symlinks em caminhos que o container controla. Na demo do revisor B, `cp` e `chmod` gravaram em `authorized_keys` e copiaram `/etc/shadow` para um arquivo que o container lê.
+  - Alternativa: um script defensivo, que recuse symlink e hard link, pode vir junto com a release do agent que trouxer a HU287 e o `8423bdc`.
 
 ---
 
@@ -120,15 +122,15 @@
 
 | # | Ameaça | Cenário | Risco | Mitigação |
 |---|--------|---------|-------|-----------|
-| T1 | Spoofing | Quem grava no diretório da identidade no nó (root no nó, ou um pod com hostPath em `/var/lib/aegis-agent`) planta o `host-id` de outro host. O agent passa a se apresentar como esse host. No registro, o servidor marca como `replaced` o agent legítimo da mesma org, API key e papel, e mistura a telemetria dos dois | Baixo (exige root no nó) | Diretório criado pelo kubelet com root e 0755; arquivo 0600 (HU287 D6). Caminho fixo (D4). O Pod Security baseline ou restricted bloqueia hostPath nos outros namespaces. Risco residual aceito: o `host_id` é informado pelo agent (HU287 T6), e a identidade verificada é a HU284 |
+| T1 | Spoofing | Quem grava no diretório da identidade no nó (root no nó, ou um pod com hostPath em `/var/lib/aegis-agent-identity` ou acima) planta o `host-id` de outro host. O agent passa a se apresentar como esse host. No registro, o servidor marca como `replaced` o agent legítimo da mesma org, API key e papel, e mistura a telemetria dos dois | Baixo (exige root no nó ou hostPath em outro pod) | Diretório criado pelo kubelet com root e 0755; arquivo 0600 (HU287 D6). Caminho fixo (D4). **Premissa do cluster, não mitigação do chart:** que outros namespaces não possam montar hostPath, por exemplo com Pod Security baseline ou restricted, que o Kubernetes não liga por padrão (review M-1). Risco residual aceito: o `host_id` é informado pelo agent (HU287 T6), e a identidade verificada é a HU284 |
 | T2 | Spoofing | Identidade clonada. Uma imagem de nó (golden image, snapshot) feita de um nó que já rodou o agent leva `/var/lib/aegis-agent` (identidade, `agent-id` e certificados) para todos os nós criados a partir dela, e todos viram um host só | Médio (erro operacional comum em autoscaling) | SAC6: o `values.yaml` diz onde a identidade fica e que o diretório não deve ir para imagem de nó nem ser copiado entre nós. O mesmo cuidado já vale hoje para o `agent-id` e os certificados |
-| T3 | Spoofing / Tampering | A identidade vai para um volume visto por vários nós (`buffer.type: pvc` com RWX, ou um volume de rede), e todos os nós mandam o mesmo `host_id` | Alto, se a identidade seguisse o `buffer` | D2: volume próprio, sempre hostPath. SAC1, com teste para `buffer.type: pvc` |
-| T4 | Tampering (hostPath compartilhado entre pods) | Outro pod monta o mesmo diretório: um segundo release do chart no mesmo nó, ou um workload com hostPath | Baixo | Dois releases compartilham a identidade de propósito, porque o host é o mesmo (D4), e a publicação sem corrida da HU287 cobre o início simultâneo. Um workload com hostPath arbitrário já controla o nó. O compartilhamento de `agent-id`, certificados e buffer entre releases já existe e fica no card do D9 da HU287 |
-| T5 | Elevation of Privilege (hostPath) | Mais um hostPath gravável num container root: (a) um container comprometido grava no nó; (b) um symlink no lugar do diretório (`host-identity -> /etc`) faz o kubelet montar outro diretório do nó, porque a checagem do tipo segue o link, e o agent cria arquivos ali; (c) escape por `subPath`; (d) `mountPropagation` expõe montagens ao nó | Baixo | (a) Não há acesso novo: o diretório pai já é gravável pelo container. (b) Exige gravar em `/var/lib/aegis-agent` no nó, ou seja, root no nó; e o agent só cria nomes novos (`create_new` e `link`), com até 128 bytes. (c) e (d): sem `subPath` nem `mountPropagation` (SAC2). Caminho fixo (SAC3). Security context inalterado (SAC4) |
-| T6 | Tampering | O `host-id` no nó é editado ou trocado por symlink, FIFO, diretório ou arquivo vazio | Baixo | HU287 D5 e D8: o boot falha fechado, com mensagem, sem gerar id novo (SAC5). Apagar o arquivo gera outra identidade, um host novo que o agent não tem como detectar. Só root no nó consegue apagar |
+| T3 | Spoofing / Tampering | A identidade vai para um volume visto por vários nós (`buffer.type: pvc` com RWX, ou um volume de rede), e todos os nós mandam o mesmo `host_id` | Alto, se a identidade seguisse o `buffer`; Médio com `pvc` e legado na PVC | D2: volume próprio, sempre hostPath. SAC1, com teste para `buffer.type: pvc`. **Resíduo (review A, item 6):** com `buffer.type: pvc`, o legado `/var/lib/aegis-agent/host-id` é lido da PVC, e a migração copia o mesmo id para o hostPath de cada nó, agora de forma persistente. O B3 (card dWOqAaJK) resolve, com o chart recusando `pvc`; esta HU não muda o comportamento do `pvc` |
+| T4 | Tampering (hostPath compartilhado entre pods) | Outro pod monta o mesmo diretório: um segundo release do chart no mesmo nó, ou um workload com hostPath | Baixo | Dois releases compartilham a identidade de propósito, porque o host é o mesmo (D4), e a publicação sem corrida da HU287 cobre o início simultâneo. Um workload com hostPath arbitrário já controla o nó; impedir isso é premissa do cluster (Pod Security baseline ou restricted, que o Kubernetes não liga por padrão), não mitigação do chart (review M-1). O compartilhamento de `agent-id`, certificados e buffer entre releases já existe e fica no card do D9 da HU287 |
+| T5 | Elevation of Privilege (hostPath) | Mais um hostPath gravável num container root: (a) um container comprometido grava no nó; (b) um symlink no lugar do diretório de origem faz o kubelet montar outro diretório do nó com escrita, porque ele segue o link ao resolver a origem; (c) escape por `subPath`; (d) `mountPropagation` expõe montagens ao nó | Baixo depois da rodada 1. Era Alto com a origem dentro do `buffer`, assim que o B1 fosse corrigido | (a) O acesso novo se limita ao diretório da identidade, que só guarda o `host-id`. (b) **Corrigido na rodada 1 (B-1).** A primeira versão punha a origem em `/var/lib/aegis-agent/host-identity`, dentro do `buffer`, que o container grava: o container podia renomear o diretório e pôr um symlink no lugar, e o kubelet montaria o alvo (`/etc`, `/root`) com escrita no próximo início. A análise anterior ("exige root no nó") estava errada; o próprio (a) admitia que o pai era gravável pelo container. Não era explorável hoje: no modo privilegiado o container já é root no nó, e o não privilegiado não sobe (B1). A correção do B1 (root sem capabilities) armaria o escape. Agora a origem é `/var/lib/aegis-agent-identity`, irmã do `buffer`: trocá-la exige gravar em `/var/lib`, ou seja, root no nó. O SAC7 recusa hostPath gravável aninhado com outro hostPath. Dentro do diretório, o agent com a HU287 só cria nomes novos (`create_new` e `link`), com até 128 bytes; isso vale a partir da release do agent com a HU287 (`0723c4d`, só na `develop`). Com agent 0.3.4 a 0.3.6, o `appVersion` padrão, a gravação é `create_new` seguido de `write_all`, sem publicação atômica (risco residual; T6). (c) e (d): sem `subPath` nem `mountPropagation` (SAC2). Caminho fixo (SAC3). Security context inalterado (SAC4) |
+| T6 | Tampering | O `host-id` no nó é editado ou trocado por symlink, FIFO, diretório ou arquivo vazio | Baixo | A partir da release do agent com a HU287 (`0723c4d`, só na `develop`): HU287 D5 e D8, o boot falha fechado, com mensagem, sem gerar id novo (SAC5). **Com agent 0.3.4 a 0.3.6** (o `appVersion` do chart; review I-1): o arquivo vazio falha fechado ("persisted host identity is empty"); um diretório dá erro de IO; um symlink é seguido (`read_to_string`) e o conteúdo do alvo vira o `host_id`; um FIFO trava a leitura. Isso fica como risco residual até a release com a HU287. Um arquivo de 0 bytes também aparece se o disco enche ou o processo morre entre o `create_new` e o `write_all`; o README diz como resolver. Apagar o arquivo gera outra identidade, um host novo que o agent não tem como detectar. Só root no nó, ou o próprio container do agent, consegue apagá-lo; um container comprometido já manda o `host_id` que quiser |
 | T7 | Repudiation | A identidade muda sem deixar rastro | Baixo | Com esta HU, o WARN "generated a host identity" aparece uma vez por nó, no primeiro início. Um WARN depois disso indica perda ou adulteração. O enrollment registra o `host_id` no servidor. O AC4 verifica |
-| T8 | Information Disclosure | O volume novo expõe dados do nó ou do agent | Baixo | Só o diretório da identidade aparece em `/var/lib/aegis` (D2). Certificados e chave continuam só em `/var/lib/aegis-agent`. O `host_id` não é segredo, porque vai em toda a telemetria, e o arquivo tem modo 0600 |
-| T9 | Denial of Service (vagas) | Hoje, cada restart troca o `host_id` e dispara um enrollment com a API key. Se o `agent_id` também se perde, a linha antiga continua ativa e prende uma vaga; no limite do plano, em modo enforce, um host legítimo recebe "host limit reached" | Médio hoje, Baixo depois | D2: identidade estável, sem enrollment por restart. No upgrade: um enrollment por nó afetado, com a vaga movida, não duplicada (item 11), e mitigação manual opcional (Q2). AC4 e AC7 |
+| T8 | Information Disclosure | O volume novo expõe dados do nó ou do agent | Baixo | Só o diretório da identidade aparece em `/var/lib/aegis` (D2). Certificados e chave continuam só em `/var/lib/aegis-agent`. O `host_id` não é segredo, porque vai em toda a telemetria, e o arquivo tem modo 0600. **Com agent 0.3.4 a 0.3.6:** um symlink no lugar do `host-id` é seguido, e o conteúdo do alvo sai como `host_id` na telemetria. Para isso é preciso gravar no diretório (root no nó, ou o container), e o link resolve dentro do container: só alcança o que o agent já lê. A release com a HU287 fecha isso (`O_NOFOLLOW`, limite de tamanho, conteúdo nunca ecoado) |
+| T9 | Denial of Service (vagas) | Hoje, cada restart troca o `host_id` e dispara um enrollment com a API key. Se o `agent_id` também se perde, a linha antiga continua ativa e prende uma vaga; no limite do plano, em modo enforce, um host legítimo recebe "host limit reached" | Médio hoje, Baixo depois | D2: identidade estável, sem enrollment por restart. No upgrade: um enrollment por nó afetado, com a vaga movida, não duplicada (item 11), com agent que tenha o `8423bdc`; com 0.3.4 a 0.3.6, nenhum (item 10). Sem passo manual (D7). AC4 e AC7 |
 | T10 | Denial of Service | O pod não sobe: há um arquivo no lugar do diretório (o `DirectoryOrCreate` recusa) ou a identidade é inválida (falha fechada, por design) | Baixo | Exige root no nó. As mensagens do kubelet e do agent dizem o caminho. Procedimento no V5 |
 
 ---
@@ -140,8 +142,8 @@
 **QUANDO** o `daemonset.yaml` é renderizado
 **ENTÃO**:
 - o container `agent` tem o volumeMount `{name: host-identity, mountPath: /var/lib/aegis}`;
-- o pod tem o volume `{name: host-identity, hostPath: {path: /var/lib/aegis-agent/host-identity, type: DirectoryOrCreate}}`;
-- não há volume `machine-id`.
+- o pod tem o volume `{name: host-identity, hostPath: {path: /var/lib/aegis-agent-identity, type: DirectoryOrCreate}}`;
+- não há volume nem mount `machine-id`, de nenhum tipo (o teste compara só o nome; review A, item 7).
 
 ### AC2 — Volume da identidade com machine-id
 **DADO** `identity.mountHostMachineId: true` (padrão)
@@ -149,30 +151,32 @@
 **ENTÃO** o volume e o mount do AC1 estão presentes, e o mount `machine-id` continua em `/etc/machine-id` com `readOnly: true`
 
 ### AC3 — Todas as variantes
-**DADO** cada uma destas configurações: `agent.privileged` `true` e `false`, `buffer.type: pvc`, `values-staging.yaml` e `values-prod.yaml`
+**DADO** cada uma destas configurações: `agent.privileged` `true` e `false`, `buffer.type: pvc`, `values-staging.yaml`, `values-prod.yaml` e, desde a rodada 1 do review (A, item 3), as flags do script de instalação (endpoint público na 443, `apiKey.secretName` e `enrollment.endpoint`), `tls.secretName`, o coletor de logs e `workflows.allowScripts`
 **QUANDO** o `daemonset.yaml` é renderizado
-**ENTÃO** o volume e o mount do AC1 estão presentes e idênticos
+**ENTÃO**:
+- o volume e o mount do AC1 estão presentes e idênticos;
+- há um único mount em `/var/lib/aegis` e nenhum mount dentro dele.
 
 ### AC4 — Restart não troca a identidade (Validação, V2)
 **DADO** o chart desta HU num nó em que o container não vê machine-id (`mountHostMachineId: false`, `privileged: true`)
 **QUANDO** o pod é apagado e recriado 3 vezes depois do primeiro início
 **ENTÃO**:
-- o hash de `/var/lib/aegis-agent/host-identity/host-id` no nó é o mesmo nas 3 vezes;
+- o hash de `/var/lib/aegis-agent-identity/host-id` no nó é o mesmo nas 3 vezes;
 - o arquivo é regular, de root, com modo 0600;
 - o WARN "generated a host identity" não aparece em nenhum desses 3 inícios.
 
 ### AC5 — Legado migrado (V3)
-**DADO** um nó com `/var/lib/aegis-agent/host-id` válido e sem `/var/lib/aegis-agent/host-identity`
+**DADO** um nó com `/var/lib/aegis-agent/host-id` válido e sem `/var/lib/aegis-agent-identity`
 **QUANDO** o agent sobe com o chart desta HU
 **ENTÃO**:
-- `/var/lib/aegis-agent/host-identity/host-id` tem o mesmo conteúdo do legado (mesmo hash);
+- `/var/lib/aegis-agent-identity/host-id` tem o mesmo conteúdo do legado (mesmo hash);
 - o legado continua intacto;
 - no restart seguinte, não sai o WARN de identidade gerada.
 
 ### AC6 — Com machine-id, nada muda (V4)
 **DADO** um nó com `/etc/machine-id` e `mountHostMachineId: true`
 **QUANDO** o agent sobe e reinicia
-**ENTÃO** não sai o WARN de identidade gerada, e nenhum arquivo é criado em `/var/lib/aegis-agent/host-identity`
+**ENTÃO** não sai o WARN de identidade gerada, e nenhum arquivo é criado em `/var/lib/aegis-agent-identity`
 
 ### AC7 — Upgrade a partir do 0.3.7 (V1 e V2; V7 opcional)
 **DADO** o chart 0.3.7 instalado num nó sem machine-id visível, com `privileged: true`
@@ -180,7 +184,9 @@
 **ENTÃO**:
 - no 0.3.7, cada início mostra o WARN (o bug reproduzido);
 - depois do upgrade, só o primeiro início mostra o WARN;
-- com a mitigação manual (Q2) e self-enrollment, nenhum início mostra o WARN e não há enrollment por troca de host.
+- nós com legado de agent anterior à v0.3.0 mantêm a identidade (AC5).
+
+O passo manual do Q2 saiu na rodada 1 do review (D7), e com ele o caso "com a mitigação manual" deste AC.
 
 ### AC8 — CI e pacote
 **DADO** o PR
@@ -197,7 +203,7 @@
 ### SAC1 — A identidade nunca sai do nó
 **DADO** qualquer combinação de `agent.privileged`, `identity.mountHostMachineId` e `buffer.type`
 **QUANDO** o chart é renderizado
-**ENTÃO** o volume `host-identity` é um `hostPath` em `/var/lib/aegis-agent/host-identity`, nunca uma PVC, um `emptyDir` ou outro tipo
+**ENTÃO** o volume `host-identity` é um `hostPath` em `/var/lib/aegis-agent-identity`, nunca uma PVC, um `emptyDir` ou outro tipo
 
 ### SAC2 — Montagem mínima
 **DADO** o render padrão
@@ -210,7 +216,7 @@
 ### SAC3 — Caminho no nó não configurável
 **DADO** valores arbitrários em `buffer.hostPath`, `agent.bufferPath`, `nameOverride` e `fullnameOverride`, e outro nome de release e namespace
 **QUANDO** o chart é renderizado
-**ENTÃO** o caminho do volume continua `/var/lib/aegis-agent/host-identity`
+**ENTÃO** o caminho do volume continua `/var/lib/aegis-agent-identity`
 
 ### SAC4 — Nenhum privilégio novo
 **DADO** o render de `main` e o da branch, para `privileged` `true` e `false` combinado com `mountHostMachineId` `true` e `false`
@@ -219,7 +225,17 @@
 - a diferença se resume ao volume, ao mount, a comentários e ao label de versão do chart;
 - o security context do pod e do container, as capabilities, o `readOnlyRootFilesystem`, o RBAC e a NetworkPolicy são idênticos.
 
+Desde a rodada 1 do review (I-3), a suíte `security_context_test.yaml` fixa isso no CI, além do `diff`:
+- a lista inteira de volumes e de mounts nas 4 combinações de `privileged` e `mountHostMachineId`;
+- os padrões sem nenhum `set`;
+- as rules do ClusterRole e o spec da NetworkPolicy;
+- o token da ServiceAccount;
+- `hostPID`, `hostIPC`, `hostNetwork`, `hostUsers` e `shareProcessNamespace` ausentes.
+
 ### SAC5 — Identidade adulterada falha fechada (V5, com imagem que tenha a HU287)
+
+**Vale a partir da release do agent com a HU287** (`0723c4d`, só na `develop`). O chart instala o `appVersion` 0.3.4, e da v0.3.4 à v0.3.6 o agent segue o symlink: com essas versões, este SAC fica como risco residual (T6, T8). O V5 rodou com a imagem `sha-0e08c6d` da `develop`, que tem a HU287.
+
 **DADO** o `host-id` no nó trocado por um symlink para outro arquivo do nó
 **QUANDO** o pod é recriado
 **ENTÃO**:
@@ -235,7 +251,19 @@
 - que o diretório deve ser só do root;
 - que ele não entra em imagem de nó nem é copiado entre nós;
 - que apagá-lo cria um host novo no servidor;
-- o passo opcional de upgrade (Q2).
+- que o caminho fica fora do prefixo `/var/lib/aegis-agent` e precisa ser liberado em allowlists de hostPath;
+- o que acontece no upgrade, com a ressalva do agent 0.3.6 ou anterior, e que não há passo manual (o passo do Q2 saiu na rodada 1 do review).
+
+### SAC7 — Nenhum hostPath gravável aninhado com outro (review B-1, rodada 1)
+**DADO** o chart com as combinações padrão, `privileged: true` sem machine-id, e o coletor de logs com `tls.secretName` e `workflows.allowScripts`
+**QUANDO** o `daemonset.yaml` é renderizado
+**ENTÃO**:
+- os únicos mounts graváveis (sem `readOnly`, ou com `readOnly: false`) são `buffer` e `host-identity`;
+- nenhuma origem de hostPath fica dentro de `/var/lib/aegis-agent` ou de `/var/lib/aegis-agent-identity`;
+- nenhuma é ancestral delas (`/`, `/var`, `/var/lib`);
+- nenhum outro volume usa a mesma origem.
+
+O prefixo é comparado por componente: `/var/lib/aegis-agent-identity` é irmão de `/var/lib/aegis-agent`, não filho.
 
 ---
 
@@ -260,7 +288,7 @@
 6. **Self-review e review adversarial** (checklist de segurança, buscar 3 ou mais achados). Gate 3.
 7. **Validação**, que o dev roda (seção Validação). Resultado no Story History. → AC4 a AC7, SAC5
 8. **PR para `main`** com o template, CI verde, aprovação e merge. O publish leva o 0.3.8 para o GHCR. → AC8
-9. **Fechar**: card no Trello (subtasks, anexos e Done), cards do Q1 e do Q4 e nota de upgrade (Q2).
+9. **Fechar**: card no Trello (subtasks, anexos e Done), cards do Q1 e do Q4 e nota de upgrade (sem passo manual desde a rodada 1 do review).
 
 ---
 
@@ -274,7 +302,7 @@
 - `charts/aegis-agent/tests/host_identity_test.yaml` (novo)
 - `charts/aegis-agent/tests/security_context_test.yaml` (novo, acrescentado na implementação: guarda do SAC4 no helm-unittest)
 - `charts/aegis-agent/.helmignore` (novo, com `tests/`)
-- `README.md` (nota de upgrade do Q2 na seção do chart público; o repo não tem CHANGELOG nem README por chart)
+- `README.md` (nota de upgrade e troubleshooting da identidade na seção do chart público; o repo não tem CHANGELOG nem README por chart)
 
 Ficam como estão: `configmap.yaml`, `values-staging.yaml`, `values-prod.yaml`, `charts/_library`, CI e Makefile. Nenhum outro repo muda.
 
@@ -283,7 +311,7 @@ Ficam como estão: `configmap.yaml`, `values-staging.yaml`, `values-prod.yaml`, 
 ## Dev Notes
 
 ### Padrões a seguir
-- O `mountPath` é `/var/lib/aegis` porque o agent grava em `FALLBACK_HOST_ID_PATH` (`crates/agent-platform/src/common.rs:44`). O comentário no template registra esse contrato; se o agent mudar o caminho, o chart acompanha na mesma release.
+- O `mountPath` é `/var/lib/aegis` porque o agent grava em `FALLBACK_HOST_ID_PATH` (`crates/agent-platform/src/common.rs:44`). O comentário no template registra esse contrato em inglês neutro, sem nomes internos (review M-3); se o agent mudar o caminho, o chart acompanha na mesma release.
 - O volume fica fora de qualquer `if`: não depende de `identity.mountHostMachineId`, de `agent.privileged` nem de `buffer.type`.
 - Esboço da suíte (sintaxe do helm-unittest v0.6.2, a mesma do CI):
 
@@ -306,7 +334,7 @@ Ficam como estão: `configmap.yaml`, `values-staging.yaml`, `values-prod.yaml`, 
             content:
               name: host-identity
               hostPath:
-                path: /var/lib/aegis-agent/host-identity
+                path: /var/lib/aegis-agent-identity
                 type: DirectoryOrCreate
   ```
 
@@ -323,6 +351,8 @@ Ficam como estão: `configmap.yaml`, `values-staging.yaml`, `values-prod.yaml`, 
 - Value para o caminho no nó (D4), ou caminho com o nome do release ou do namespace.
 - initContainer, `chmod`, `chown` ou imagem extra (busybox) no chart.
 - Montar o `/var/lib/aegis` do nó (D3).
+- Pôr a origem de um hostPath gravável dentro de outro hostPath, ou acima dele (SAC7, B-1).
+- Documentar passo manual que rode como root em caminhos que o container grava (D7).
 - Mudar o `mountPath` do `buffer`, o `agent.bufferPath`, o `agent_id_path` ou os caminhos dos certificados.
 - Pôr `DODO_HOST_ID` no chart.
 - Mexer no security context. O B1 é outro card.
@@ -351,24 +381,24 @@ warns() { k logs "$1" | grep -c 'generated a host identity'; }
 - **V1. Reproduzir no 0.3.7** (AC7):
   1. Instale com `h install aegis-agent oci://ghcr.io/oppervisiontech/charts/aegis-agent --version 0.3.7 --create-namespace "${VALS[@]}"`, ou a partir de uma worktree de `origin/main`.
   2. Apague o pod duas vezes. Em cada pod novo, `warns <pod>` deve dar 1.
-  3. Confira que `node_sh <no> 'ls -la /host/var/lib/aegis-agent'` não mostra `host-identity` nem `host-id`.
+  3. Confira que `node_sh <no> 'ls -la /host/var/lib/aegis-agent /host/var/lib/aegis-agent-identity'` não mostra `host-id` e que `/var/lib/aegis-agent-identity` não existe.
 - **V2. Upgrade** (AC4 e AC7):
   1. `helm dependency build charts/aegis-agent`.
   2. `h upgrade aegis-agent ./charts/aegis-agent "${VALS[@]}"`.
-  3. Primeiro pod: `warns` dá 1. No nó, `stat -c '%U %a %F' /host/var/lib/aegis-agent/host-identity/host-id` dá `root 600 regular file`. Anote o `sha256sum` do arquivo.
+  3. Primeiro pod: `warns` dá 1. No nó, `stat -c '%U %a %F' /host/var/lib/aegis-agent-identity/host-id` dá `root 600 regular file`. Anote o `sha256sum` do arquivo.
   4. Apague o pod 3 vezes. Em cada pod, `warns` dá 0 e o hash é o mesmo.
 - **V3. Legado** (AC5), num nó limpo ou depois de `h uninstall aegis-agent`:
-  1. Prepare o nó com `node_sh <no> 'rm -rf /host/var/lib/aegis-agent/host-identity; printf hu290-legacy-test > /host/var/lib/aegis-agent/host-id; chmod 600 /host/var/lib/aegis-agent/host-id'`.
+  1. Prepare o nó com `node_sh <no> 'rm -rf /host/var/lib/aegis-agent-identity; printf hu290-legacy-test > /host/var/lib/aegis-agent/host-id; chmod 600 /host/var/lib/aegis-agent/host-id'`.
   2. Instale o chart da branch com `"${VALS[@]}"`.
-  3. Confira que `sha256sum` de `host-identity/host-id` é igual ao do legado e que o legado continua lá.
+  3. Confira que `sha256sum` de `/host/var/lib/aegis-agent-identity/host-id` é igual ao do legado e que o legado continua lá.
   4. O primeiro início mostra o WARN da migração. Num restart, `warns` dá 0.
 - **V4. Com machine-id** (AC6):
-  1. Num nó com `/etc/machine-id`, apague `/host/var/lib/aegis-agent/host-identity`.
+  1. Num nó com `/etc/machine-id`, apague `/host/var/lib/aegis-agent-identity`.
   2. Instale com `--set identity.mountHostMachineId=true --set agent.privileged=true --set agent.disableHealthChecks=true`.
-  3. Confira que `warns` dá 0 e que o diretório `host-identity` fica vazio depois de um restart.
+  3. Confira que `warns` dá 0 e que `/host/var/lib/aegis-agent-identity` fica vazio depois de um restart.
 - **V5. Adulteração** (SAC5, imagem com a HU287):
-  1. Guarde uma cópia: `cp` de `host-identity/host-id` para `/host/tmp/hu290-host-id.bak`.
-  2. Troque o arquivo por um symlink: `ln -sf /etc/hostname /host/var/lib/aegis-agent/host-identity/host-id`.
+  1. Guarde uma cópia: `cp` de `/host/var/lib/aegis-agent-identity/host-id` para `/host/tmp/hu290-host-id.bak`.
+  2. Troque o arquivo por um symlink: `ln -sf /etc/hostname /host/var/lib/aegis-agent-identity/host-id`.
   3. Apague o pod. Ele deve falhar com "persisted host identity ... is a symbolic link (refused)", e `/host/etc/hostname` continua igual.
   4. Restaure a cópia (`rm` no link, `cp` e `chmod 600`). O pod volta com o mesmo hash.
 - **V6. Modo não privilegiado** (confirma o B1, não é falha desta HU):
@@ -379,10 +409,10 @@ warns() { k logs "$1" | grep -c 'generated a host identity'; }
   1. Crie o Secret da API key e use o `enrollment.endpoint` do staging.
   2. Depois do V2, os restarts devem mostrar só o refresh do token, sem "starting enrollment".
   3. Na tabela `agents`, só leitura: o `host_id` do agent não muda entre restarts, e o número de hosts ativos é o mesmo antes e depois do upgrade.
-  4. Repita com a mitigação do Q2 (copiar `certs/host-id` antes do upgrade): não deve haver enrollment no upgrade.
+  4. Use uma imagem com o `8423bdc` para ver o enrollment da troca de host; com 0.3.4 a 0.3.6 não há enrollment no upgrade, e o `host_id` do servidor só muda na renovação do certificado (item 10). O passo manual do Q2 saiu na rodada 1 do review.
 - **V8. Limpeza**:
   1. `h uninstall aegis-agent`.
-  2. Em cada nó, `rm -rf /host/var/lib/aegis-agent`, só no cluster descartável.
+  2. Em cada nó, `rm -rf /host/var/lib/aegis-agent /host/var/lib/aegis-agent-identity`, só no cluster descartável.
   3. Apague os pods `node-debugger-*` e o namespace.
 
 ---
@@ -390,6 +420,14 @@ warns() { k logs "$1" | grep -c 'generated a host identity'; }
 ## Resultado da validação (k3s local, 2026-12-10)
 
 Rodada pelo agente AI depois do Gate 3, de V1 a V6. O V7 fica com o dev (Q5).
+
+**Nota da rodada 1 do review (B-1).** Esta validação rodou com a origem antiga, `/var/lib/aegis-agent/host-identity`; os caminhos de nó abaixo são os daquela execução. A correção muda só a origem do hostPath, para `/var/lib/aegis-agent-identity`, e não repeti o k3s. V2 a V5 continuam válidos porque:
+- o agent só vê o `mountPath` `/var/lib/aegis`, que não mudou, e o volume continua `hostPath` com `DirectoryOrCreate`, criado pelo kubelet como root 0755;
+- o legado do V3 é lido pelo volume `buffer`, em `/var/lib/aegis-agent/host-id`, que não muda;
+- a recusa do symlink no V5 é do agent, sobre o arquivo dentro do mount;
+- o render novo foi conferido pelos testes do chart (SAC1, SAC3 e SAC7).
+
+O V6 também vale: o diretório novo nasce root 0755, como o antigo.
 
 ### Ambiente
 
@@ -526,7 +564,7 @@ Na validação, contornei com `localhost:50051`, que o agent e o chart tratam co
   - Pede uma STRIDE própria: root sem capabilities ou um initContainer de `chown`.
   - Se o V6 confirmar, a instalação padrão hoje não sobe.
   - Esta HU entrega a identidade persistente no modo privilegiado e deixa o modo não privilegiado pronto para quando o uid for corrigido.
-- **Q2. Mitigação do upgrade: (a) nada; (b) nota de upgrade com o passo manual opcional; (c) card no `dodo_agent` para ler o `certs/host-id` como legado?**
+- **Q2. Mitigação do upgrade: (a) nada; (b) nota de upgrade com o passo manual opcional; (c) card no `dodo_agent` para ler o `certs/host-id` como legado?** (Na rodada 1 do review, o passo manual saiu: desvio registrado em "Review adversarial".)
   - **Recomendação: (b).** A nota vai no comentário do `identity` no `values.yaml` (aparece no `helm show values`) e na descrição do PR.
   - Sem vaga a mais (item 11), o custo é um enrollment e uma quebra de série por nó afetado, uma vez só.
   - A opção (c) é uma mudança Security-Critical no repo público por um evento único. Vale reavaliar se a HU284 mudar a contagem de vagas.
