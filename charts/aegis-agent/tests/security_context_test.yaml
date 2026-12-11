@@ -361,3 +361,115 @@ tests:
     asserts:
       - notExists:
           path: spec.template.spec.automountServiceAccountToken
+
+  - it: binds the ClusterRole to the agent ServiceAccount only
+    template: templates/rbac.yaml
+    documentSelector:
+      path: kind
+      value: ClusterRoleBinding
+    asserts:
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: RELEASE-NAME-aegis-agent
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: RELEASE-NAME-aegis-agent
+              namespace: NAMESPACE
+
+  # Workflow scripts: a dedicated namespace under Pod Security "restricted",
+  # where the agent may only create the script ConfigMap and its Job.
+  - it: enforces Pod Security restricted on the workflow namespace
+    template: templates/rbac.yaml
+    documentSelector:
+      path: kind
+      value: Namespace
+    set:
+      workflows.allowScripts: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: dodo-workflows
+      - isSubset:
+          path: metadata.labels
+          content:
+            pod-security.kubernetes.io/enforce: restricted
+            pod-security.kubernetes.io/enforce-version: latest
+
+  - it: limits the workflow Role to creating ConfigMaps and Jobs
+    template: templates/rbac.yaml
+    documentSelector:
+      path: kind
+      value: Role
+    set:
+      workflows.allowScripts: true
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: dodo-workflows
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["configmaps"]
+              verbs: ["get", "create"]
+            - apiGroups: ["batch"]
+              resources: ["jobs"]
+              verbs: ["get", "list", "create"]
+
+  - it: binds the workflow Role to the agent ServiceAccount only
+    template: templates/rbac.yaml
+    documentSelector:
+      path: kind
+      value: RoleBinding
+    set:
+      workflows.allowScripts: true
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: dodo-workflows
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: RELEASE-NAME-aegis-agent-workflow-scripts
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: RELEASE-NAME-aegis-agent
+              namespace: NAMESPACE
+
+  - it: refuses kube-system as a workflow namespace
+    template: templates/rbac.yaml
+    set:
+      workflows.allowScripts: true
+      workflows.namespaces: [kube-system]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'workflows.namespaces: "kube-system" is not allowed'
+
+  - it: refuses default as a workflow namespace
+    template: templates/rbac.yaml
+    set:
+      workflows.allowScripts: true
+      workflows.namespaces: [default]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'workflows.namespaces: "default" is not allowed'
+
+  - it: refuses the release namespace as a workflow namespace
+    template: templates/rbac.yaml
+    release:
+      namespace: agents
+    set:
+      workflows.allowScripts: true
+      workflows.namespaces: [agents]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'workflows.namespaces: "agents" is not allowed'
