@@ -494,6 +494,27 @@ Sem `tls.secretName` e sem `apiKey.secretName`, o chart desliga o TLS e usa o en
 
 Na validação, contornei com `localhost:50051`, que o agent e o chart tratam como loopback. O B4 pede um card próprio: o chart deveria recusar ou documentar essa combinação.
 
+### V2 e V4 repetidos com o caminho novo (rodada 2 do review, N-4)
+
+Mesmo procedimento e mesmo ambiente da primeira execução:
+- k3s v1.37.3-k3s1 em Docker, kubeconfig isolado e wrapper de guarda;
+- a mesma reembalagem arm64 de `sha-0e08c6d`, com o mesmo ID de imagem e o binário com sha256 `050b648d74d6…`;
+- `localhost:50051` por causa do B4;
+- chart 0.3.7 de `acafce4` e chart da branch de `git archive` do `d659a9a`, com a origem `/var/lib/aegis-agent-identity`.
+
+- **V2, upgrade do 0.3.7 para a branch: passou.**
+  - No 0.3.7, o primeiro início loga 1 WARN, e o nó não tem `/var/lib/aegis-agent-identity` nem `/var/lib/aegis-agent/host-identity`.
+  - Depois do upgrade (revisão 2), o pod tem o volume `host-identity` com hostPath `/var/lib/aegis-agent-identity` e `DirectoryOrCreate`, montado em `/var/lib/aegis`. O primeiro início loga 1 WARN.
+  - No nó, `/var/lib/aegis-agent-identity` é root:root 755 e o `host-id` é arquivo regular root:root 600, com hash `ea1a63a44084`, igual ao que o agent lê. O caminho antigo não existe.
+  - Em 3 restarts do container (restarts 1 a 3) e 1 deleção do pod, o hash ficou o mesmo e o log teve 0 WARN. O diretório só tem o `host-id`.
+- **V4, com machine-id: passou.**
+  - Preparo: `uninstall`, diretório da identidade apagado e `/etc/machine-id` de teste no nó (444, 33 bytes); install com `mountHostMachineId=true`.
+  - O agent vê o machine-id do nó (mesmo hash `fa7ccd7d9cfd`) e loga 0 WARN.
+  - `/var/lib/aegis-agent-identity`, criado pelo kubelet como root:root 755, fica com 0 arquivos, também depois de um restart (0 WARN).
+- **Limpeza: feita.**
+  - Apagados: o container com seus volumes anônimos, a imagem de teste, o kubeconfig e os temporários.
+  - A imagem `rancher/k3s` foi mantida.
+
 ---
 
 ## Review adversarial
