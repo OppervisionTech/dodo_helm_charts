@@ -385,6 +385,48 @@ Ambiente: Helm 3.19 local e helm-unittest v0.6.2, a versão do CI. O plugin veio
   - `helm lint` nos 23 charts que usam os helpers;
   - `helm package` do agent 0.3.9 com 13 arquivos e nenhum de `tests/`.
 
+## Review adversarial, rodada 1 (2026-12-11, sobre `e751929`)
+
+Dois revisores independentes, cada um numa worktree própria e sem escrita na branch: A (Helm e Go template) e B (segurança). Achados de B 1 a 3 refeitos pelo implementador em containers descartáveis; os três se confirmam.
+
+### Revisor B (segurança)
+- **B-1, Bloqueante: o `readOnly` não vale para os submounts.** O `/host/sys` é read-only, mas o `/host/sys/fs/cgroup` (cgroup2) fica `rw`. O mount do Kubernetes não é recursivamente read-only por padrão.
+  - Root sem capability grava em `cgroup.freeze`, `cgroup.kill` e `memory.max` de qualquer cgroup do nó. Um agent comprometido mata ou congela os pods e o kubelet. Com uid 65534, dá EACCES.
+  - Pelo mesmo caminho entram tracefs, debugfs, configfs, pstore, `binfmt_misc` (quando montado) e audit logs em partição separada. O `binfmt_misc` não foi testado, porque não está montado na VM.
+  - O T5 está errado.
+- **B-2, Importante: root sem capability lê o `environ` e lê e grava a raiz de processos uid 0 sem capabilities.** São outros pods root com `drop: ALL`. O `cap_ptrace_access_check` passa porque o conjunto de capabilities do alvo também é vazio. Na prova, a variável da vítima apareceu. Vítimas com as capabilities padrão e o uid 65534 são negadas. O item 9, o T4, o SAC2 e o README estão incompletos (A-1 confirma).
+- **B-3, Importante: "mesmo modelo do staging" é falso.** O security context é o mesmo, mas o DaemonSet do staging não monta `/proc`, `/sys` nem `/var/log` do host, só `/var/log/pods`. O item 8, o D1 e o T4 usam uma equivalência que não existe.
+- **B-4, Menor:** o comentário de `agent.privileged` no `values.yaml` ainda manda usar capabilities em produção.
+- **B-5, Menor, já existia:** `agent.privileged` aceita texto, e `"false"` renderiza o modo privilegiado.
+- **B-6, Menor:** com o modo root e `tolerateMasters`, o agent lê os audit logs do control-plane.
+- **Conferido:** o guard de capability não é contornável por values (texto, `--set-json`, `-0`, `--reuse-values` e `--reset-then-reuse-values`). `/proc/sys`, `sysrq-trigger` e `uevent_helper` dão EROFS. O T3 está certo.
+
+### Revisor A (Helm)
+- **A-1, Importante:** o mesmo vazamento do B-2. O AppArmor padrão do containerd libera ptrace de leitura entre containers do mesmo perfil.
+- **A-2, Menor: o `set` do helm-unittest entrega float64, então o caminho int64 do `--set` não tem teste.** Sobrevivem:
+  - o mutante sem `kindIs "int64"`;
+  - o guard de capability comparando `toString` sem converter, que com `runAsUser: -0.0` de arquivo renderiza root com `SYS_PTRACE`. O HEAD recusa.
+
+  Correção: um passo com `helm template` no CI.
+- **A-3, Menor: os testes de "null" exercitam chave ausente,** porque o Helm apaga a chave nula. O nil real chega nos outros charts (`--set podSecurityContext.runAsNonRoot=null` no ingestor).
+- **A-4, Nit:** falta teste para o `podSecurityContext` que não é map.
+- **A-5, Nit:** as mensagens do helper compartilhado falam de `--reuse-values` e do modo privilegiado, o que só se aplica ao agent. O SAC1 diverge do texto.
+- **A-6, Nit:**
+  - "com uma capability, o container root chega ao nó" generaliza demais;
+  - o argumento do D5 contra derivar `runAsNonRoot` do uid não se sustenta com o D3 presente. A exigência explícita continua defensável por outro motivo.
+- **Conferido:**
+  - o D5 está certo no código do Helm (`upgrade.go`, `chart.Values = oldVals`, iguais na 3.17 e na 3.19), e o `--reset-then-reuse-values` existe desde a 3.14;
+  - AC5 confirmado;
+  - conversões, limites e ordem de avaliação confirmados.
+
+### Situação
+B-1, B-2 e B-3 derrubam o D1 do Gate 2 (root sem capabilities com os mounts atuais). Levado ao dev em 2026-12-11 com três opções:
+1. não-root com uid dedicado e initContainer só com `CAP_CHOWN` para os diretórios de estado (recomendada);
+2. root sem capabilities com `recursiveReadOnly` nos mounts do host;
+3. mudança no `dodo_agent`.
+
+Aguardando a decisão para refazer o Gate 2.
+
 ## Perguntas para o Gate 2
 
 - **Q1. D1 corrige a recomendação do Gate 1.** No Gate 1 eu propus root sem privileged com `SYS_PTRACE`. A medição do item 9 mostrou que essa combinação dá leitura e escrita na raiz do host. Esta story tira o `SYS_PTRACE` e recusa qualquer capability em container root. Perde-se `open_fds` dos processos não-root e a associação porta→processo no modo padrão.
