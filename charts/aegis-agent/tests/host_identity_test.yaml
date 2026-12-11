@@ -258,3 +258,26 @@ tests:
       tls.secretName: agent-tls
       workflows.allowScripts: true
     asserts: *noOverlap
+
+  # Every other optional setting away from its default at once.
+  - it: keeps the host identity volume with every other setting flipped
+    template: templates/daemonset.yaml
+    set:
+      gitSha: abc123
+      image.tag: "9.9.9"
+      extraAnnotations: {a: b}
+      networkPolicy.enabled: false
+      serviceAccount.create: false
+      serviceAccount.name: existing-sa
+      agent.collectors.kubernetes: false
+      enrollmentCA.secretName: private-ca
+      tolerateMasters: true
+      tolerations: [{operator: Exists}]
+      nodeSelector: {kubernetes.io/os: linux}
+      updateStrategy.type: OnDelete
+      agent.disableHealthChecks: true
+      workflows.allowHttp: true
+      workflows.httpAllow: [api.example.com]
+      agent.ingestorEndpoint: ingest.example.com:443
+      apiKey.secretName: agent-api-key
+    asserts: *identity
