@@ -1,14 +1,22 @@
-# HU290 (SAC4): persisting the host identity must not change the agent's
-# privileges. These tests pin what the chart renders today: the security
+# Render guard for what the agent can reach on the node and in the cluster.
+# This suite is a snapshot on purpose: it pins, value by value, the security
 # context of the pod and the container, every volume and mount, the env, the
-# ClusterRole rules, the NetworkPolicy and the service account token, for
-# privileged true and false with and without the node machine-id, and with
-# no values set at all.
+# RBAC objects, the NetworkPolicy and the service account token, for
+# privileged true and false with and without the node machine-id, with no
+# values set at all, and with workflow scripts allowed.
+#
+# Any change to a volume, mount, env var, RBAC rule or binding, or the
+# NetworkPolicy must update these expectations on purpose, in the same PR,
+# with a security review of the new access. Never loosen an assertion to make
+# a change pass.
+#
+# Origin: HU290 (SAC4), which added the host identity volume without new
+# privileges.
 # runAsUser/runAsGroup/fsGroup 65534 in non-privileged mode is today's render,
 # not the intent of values.yaml (runAsUser: 0): the aegis.podSecurityContext
 # helper turns 0 into 65534 with `default`. That bug has its own card, which
 # will change these expectations on purpose.
-suite: aegis-agent security context unchanged by the host identity (HU290)
+suite: aegis-agent host access and privileges (render guard)
 templates:
   - templates/daemonset.yaml
   - templates/configmap.yaml
