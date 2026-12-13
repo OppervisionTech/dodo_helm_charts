@@ -95,6 +95,9 @@ networkPolicy:
     - ports:
         - protocol: TCP
           port: 6379
+    - ports:
+        - protocol: TCP
+          port: 443   # notification dispatchers: webhook, Slack, Teams, PagerDuty, Telegram, Google Chat
 
 tolerations: []
 nodeSelector: {}
