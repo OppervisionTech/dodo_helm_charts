@@ -1,32 +1,35 @@
 # The aegis.podSecurityContext and aegis.containerSecurityContext helpers, as
-# the agent renders them (HU293). A library chart does not render on its own,
-# and the helpers only depend on values, so this chart exercises every case.
+# the agent renders them, and the agent's own guards on top of them (HU293).
+# A library chart does not render on its own, and the helpers only depend on
+# values, so this chart exercises them. The helper's root paths, which the
+# agent guards now stop first, are covered on another chart by
+# scripts/render-checks.sh, together with numbers from --set (int64).
 #
 # - Ids: a missing or null key becomes 65534; a set key must be a
 #   non-negative integer and renders as one (0 is kept, never replaced).
 # - runAsNonRoot comes from podSecurityContext.runAsNonRoot (missing or null
 #   means true) and is the same in the pod and in the container.
-# - Root with runAsNonRoot not false fails the render, so do the old 0.3.8
-#   defaults that `helm upgrade --reuse-values` brings back.
-# - A root container gets no added capability: SYS_PTRACE on root with the
-#   host /proc mounted reads and writes the host root through
-#   /host/proc/<pid>/root.
+# - The agent's non-privileged mode runs as a dedicated non-root uid (61000)
+#   and refuses uid 0 and any added capability: as root it could write the
+#   node's cgroups and read other root processes through the host mounts, and
+#   with SYS_PTRACE it could read and write the host root.
+# - The old 0.3.8 defaults that `helm upgrade --reuse-values` brings back fail.
 suite: aegis-agent pod and container security context (HU293)
 templates:
   - templates/daemonset.yaml
   - templates/configmap.yaml
 tests:
-  # AC1: the default non-privileged mode is root without capabilities.
-  - it: runs as root without capabilities by default
+  # AC1: the default non-privileged mode is a dedicated non-root uid.
+  - it: runs as uid 61000 without capabilities by default
     template: templates/daemonset.yaml
     asserts:
       - equal:
           path: spec.template.spec.securityContext
           value:
-            runAsNonRoot: false
-            runAsUser: 0
-            runAsGroup: 0
-            fsGroup: 0
+            runAsNonRoot: true
+            runAsUser: 61000
+            runAsGroup: 61000
+            fsGroup: 61000
             seccompProfile:
               type: RuntimeDefault
       - equal:
@@ -34,28 +37,28 @@ tests:
           value:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
-            runAsNonRoot: false
+            runAsNonRoot: true
             capabilities:
               drop:
                 - ALL
       - notExists:
           path: spec.template.spec.containers[0].securityContext.capabilities.add
 
-  - it: runs as root without capabilities with the production values
+  - it: runs as uid 61000 without capabilities with the production values
     template: templates/daemonset.yaml
     values:
       - ../values-prod.yaml
     asserts:
       - equal:
           path: spec.template.spec.securityContext.runAsUser
-          value: 0
+          value: 61000
       - equal:
           path: spec.template.spec.containers[0].securityContext.runAsNonRoot
-          value: false
+          value: true
       - notExists:
           path: spec.template.spec.containers[0].securityContext.capabilities.add
 
-  # AC2: values that are set are kept, missing ones become 65534.
+  # AC4: values that are set are kept, missing ones become 65534.
   - it: keeps non-root ids set inline
     template: templates/daemonset.yaml
     set:
@@ -133,7 +136,9 @@ tests:
   - it: keeps runAsNonRoot false with a non-root uid
     template: templates/daemonset.yaml
     set:
-      podSecurityContext.runAsUser: 1000
+      podSecurityContext:
+        runAsNonRoot: false
+        runAsUser: 1000
     asserts:
       - equal:
           path: spec.template.spec.securityContext.runAsNonRoot
@@ -142,22 +147,49 @@ tests:
           path: spec.template.spec.containers[0].securityContext.runAsNonRoot
           value: false
 
-  # AC3: inconsistent or invalid values fail the render.
+  # AC5 and SAC1: root is refused in the non-privileged mode, whatever
+  # runAsNonRoot says and however the 0 is written.
+  - it: refuses root when runAsNonRoot is false
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext:
+        runAsNonRoot: false
+        runAsUser: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'runAsUser cannot be 0 in the non-privileged mode'
+
   - it: refuses root when runAsNonRoot is null
     template: templates/daemonset.yaml
     set:
-      podSecurityContext.runAsNonRoot: null
+      podSecurityContext:
+        runAsNonRoot: null
+        runAsUser: 0
     asserts:
       - failedTemplate:
-          errorPattern: 'runAsUser is 0 but podSecurityContext\.runAsNonRoot is not false'
+          errorPattern: 'runAsUser cannot be 0 in the non-privileged mode'
 
   - it: refuses root when runAsNonRoot is true
     template: templates/daemonset.yaml
     set:
-      podSecurityContext.runAsNonRoot: true
+      podSecurityContext:
+        runAsNonRoot: true
+        runAsUser: 0
     asserts:
       - failedTemplate:
-          errorPattern: 'runAsUser is 0 but podSecurityContext\.runAsNonRoot is not false'
+          errorPattern: 'runAsUser cannot be 0 in the non-privileged mode'
+
+  - it: refuses root written as -0.0
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext:
+        runAsNonRoot: false
+        runAsUser: -0.0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'runAsUser cannot be 0 in the non-privileged mode'
+
+  # AC5: invalid values fail the render.
 
   - it: refuses a uid given as text
     template: templates/daemonset.yaml
@@ -225,71 +257,65 @@ tests:
       - failedTemplate:
           errorPattern: 'podSecurityContext\.runAsNonRoot must be true or false'
 
-  # SAC1: no capability on a root container.
-  - it: refuses SYS_PTRACE on a root container
+  - it: refuses a podSecurityContext that is not a map
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext: root
+    asserts:
+      - failedTemplate:
+          errorPattern: 'podSecurityContext must be a map'
+
+  # SAC1: no added capability in the non-privileged mode, with the default
+  # uid or any other.
+  - it: refuses SYS_PTRACE
     template: templates/daemonset.yaml
     set:
       containerSecurityContext.addCapabilities: [SYS_PTRACE]
     asserts:
       - failedTemplate:
-          errorPattern: 'addCapabilities must be empty when podSecurityContext\.runAsUser is 0'
+          errorPattern: 'addCapabilities must be empty in the non-privileged mode'
 
-  - it: refuses DAC_READ_SEARCH on a root container
+  - it: refuses DAC_READ_SEARCH
     template: templates/daemonset.yaml
     set:
       containerSecurityContext.addCapabilities: [DAC_READ_SEARCH]
     asserts:
       - failedTemplate:
-          errorPattern: 'addCapabilities must be empty when podSecurityContext\.runAsUser is 0'
+          errorPattern: 'addCapabilities must be empty in the non-privileged mode'
 
-  - it: refuses SYS_ADMIN on a root container
+  - it: refuses SYS_ADMIN
     template: templates/daemonset.yaml
     set:
       containerSecurityContext.addCapabilities: [SYS_ADMIN]
     asserts:
       - failedTemplate:
-          errorPattern: 'addCapabilities must be empty when podSecurityContext\.runAsUser is 0'
+          errorPattern: 'addCapabilities must be empty in the non-privileged mode'
 
-  - it: refuses NET_RAW on a root container
+  - it: refuses NET_RAW with another non-root uid
     template: templates/daemonset.yaml
     set:
+      podSecurityContext.runAsUser: 1000
       containerSecurityContext.addCapabilities: [NET_RAW]
     asserts:
       - failedTemplate:
-          errorPattern: 'addCapabilities must be empty when podSecurityContext\.runAsUser is 0'
+          errorPattern: 'addCapabilities must be empty in the non-privileged mode'
 
-  - it: refuses a capability given as text on a root container
+  - it: refuses a capability given as text
     template: templates/daemonset.yaml
     set:
       containerSecurityContext.addCapabilities: SYS_PTRACE
     asserts:
       - failedTemplate:
-          errorPattern: 'addCapabilities must be empty when podSecurityContext\.runAsUser is 0'
-
-  - it: keeps added capabilities on a non-root container
-    template: templates/daemonset.yaml
-    set:
-      podSecurityContext:
-        runAsNonRoot: null
-        runAsUser: 1000
-      containerSecurityContext.addCapabilities: [NET_RAW]
-    asserts:
-      - equal:
-          path: spec.template.spec.containers[0].securityContext.capabilities
-          value:
-            drop:
-              - ALL
-            add:
-              - NET_RAW
+          errorPattern: 'addCapabilities must be empty in the non-privileged mode'
 
   # SAC3: the 0.3.8 defaults, as `--reuse-values` brings them back.
-  - it: refuses the 0.3.8 defaults
+  - it: refuses the 0.3.8 defaults and points to --reset-then-reuse-values
     template: templates/daemonset.yaml
     values:
       - values/chart-0.3.8-defaults.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'runAsUser is 0 but podSecurityContext\.runAsNonRoot is not false'
+          errorPattern: 'runAsUser cannot be 0 in the non-privileged mode.*--reset-then-reuse-values'
 
   - it: refuses the 0.3.8 defaults with only runAsNonRoot fixed
     template: templates/daemonset.yaml
@@ -299,9 +325,24 @@ tests:
       podSecurityContext.runAsNonRoot: false
     asserts:
       - failedTemplate:
-          errorPattern: 'addCapabilities must be empty when podSecurityContext\.runAsUser is 0'
+          errorPattern: 'runAsUser cannot be 0 in the non-privileged mode'
 
-  # AC4: the privileged mode does not use the helpers and does not change.
+  - it: refuses the 0.3.8 capability with a non-root uid
+    template: templates/daemonset.yaml
+    values:
+      - values/chart-0.3.8-defaults.yaml
+    set:
+      podSecurityContext:
+        runAsNonRoot: true
+        runAsUser: 61000
+        runAsGroup: 61000
+        fsGroup: 61000
+    asserts:
+      - failedTemplate:
+          errorPattern: 'addCapabilities must be empty in the non-privileged mode'
+
+  # AC7: the privileged mode does not use the helpers or the guards, and gets
+  # no init container.
   - it: keeps the privileged context with the 0.3.8 defaults
     template: templates/daemonset.yaml
     values:
