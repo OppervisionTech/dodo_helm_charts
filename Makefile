@@ -66,6 +66,7 @@ test: ## Run helm-unittest for all charts
 		fi; \
 	done; \
 	if [ $$failed -eq 1 ]; then echo "FAILED: Some tests failed"; exit 1; fi
+	@./scripts/render-checks.sh
 	@echo "All tests passed."
 
 yamllint: ## Run yamllint on all YAML files
