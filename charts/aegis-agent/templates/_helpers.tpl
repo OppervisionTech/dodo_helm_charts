@@ -1,26 +1,37 @@
 {{/*
 ----------------------------------------------------------------------
 aegis-agent.nonPrivilegedGuards — Fails the render when the non-privileged
-agent would run as root or with an added capability (HU293).
+agent would run as root, in group 0, as nobody or with an added capability
+(HU293).
 As root, the agent could write the node's cgroup files through the host
 /sys mount and read other root processes through the host /proc mount;
-with SYS_PTRACE it could read and write the host root. The non-privileged
-mode is a dedicated non-root uid; host-level access is agent.privileged.
+with SYS_PTRACE it could read and write the host root. Group 0 comes only
+from the logs collector (fsGroup is a supplementary group of every
+container). 65534 is nobody, the uid of other workloads on the node, and
+also what a missing or null runAsUser becomes. The non-privileged mode is a
+dedicated non-root uid; host-level access is agent.privileged.
 Ids are read through aegis.securityId, so text, -0.0 and int64 values get
 the same treatment as in the pod security context.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis-agent.nonPrivilegedGuards" -}}
-{{- $psc := .Values.podSecurityContext | default dict -}}
-{{- if not (kindIs "map" $psc) -}}
-{{- fail (printf "podSecurityContext must be a map, got %s" (kindOf $psc)) -}}
+{{- $raw := .Values.podSecurityContext -}}
+{{- if not (or (kindIs "invalid" $raw) (kindIs "map" $raw)) -}}
+{{- fail (printf "podSecurityContext must be a map, got %s" (kindOf $raw)) -}}
 {{- end -}}
-{{- if eq (include "aegis.securityId" (dict "psc" $psc "key" "runAsUser")) "0" -}}
-{{- fail "podSecurityContext.runAsUser cannot be 0 in the non-privileged mode: the agent runs as a dedicated non-root uid. Set runAsUser to a uid that no other process on the node uses (the default is 61000), or set agent.privileged=true to run as root on the node. Upgrading with --reuse-values from chart 0.3.8 or older brings back its root defaults: upgrade with --reset-then-reuse-values instead" -}}
+{{- $psc := $raw | default dict -}}
+{{- $reuse := "Upgrading with --reuse-values from chart 0.3.8 or older brings back its root defaults: upgrade with --reset-then-reuse-values instead" -}}
+{{- range $key := list "runAsUser" "runAsGroup" "fsGroup" -}}
+{{- if eq (include "aegis.securityId" (dict "psc" $psc "key" $key)) "0" -}}
+{{- fail (printf "podSecurityContext.%s cannot be 0 in the non-privileged mode: the agent runs as a dedicated non-root uid and gid. Set runAsUser, runAsGroup and fsGroup to ids that no other process on the node uses (the default is 61000), or set agent.privileged=true to run as root on the node. %s" $key $reuse) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq (include "aegis.securityId" (dict "psc" $psc "key" "runAsUser")) "65534" -}}
+{{- fail "podSecurityContext.runAsUser cannot be 65534 in the non-privileged mode: it is nobody, the uid of other workloads on the node, whose processes the agent could then read. A missing or null runAsUser is 65534 too. Set a uid that no other process on the node uses (the default is 61000)" -}}
 {{- end -}}
 {{- $csc := .Values.containerSecurityContext | default dict -}}
 {{- if and (kindIs "map" $csc) $csc.addCapabilities -}}
-{{- fail "containerSecurityContext.addCapabilities must be empty in the non-privileged mode: a non-root container gets no added capability, and a capability on a root container can reach the node. For host-level access, set agent.privileged=true" -}}
+{{- fail (printf "containerSecurityContext.addCapabilities must be empty in the non-privileged mode: the agent runs as a dedicated non-root uid, which gets no added capability, and a capability on a root container can reach the node. For host-level access, set agent.privileged=true. %s" $reuse) -}}
 {{- end -}}
 {{- end }}
 
@@ -37,9 +48,28 @@ prepare-state init container, from .Values.stateInit.image.
 {{- if and (not $img.tag) (not $img.digest) -}}
 {{- fail "stateInit.image needs a tag or a digest" -}}
 {{- end -}}
+{{- if and $img.digest (not (regexMatch "^sha256:[a-f0-9]{64}$" (toString $img.digest))) -}}
+{{- fail "stateInit.image.digest must be sha256: followed by 64 lowercase hex digits, or empty" -}}
+{{- end -}}
 {{- $repo -}}
 {{- with $img.tag }}:{{ . }}{{ end -}}
 {{- with $img.digest }}@{{ . }}{{ end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis-agent.stateInitPullPolicy — stateInit.image.pullPolicy, one of the
+three Kubernetes values (empty: IfNotPresent).
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis-agent.stateInitPullPolicy" -}}
+{{- $si := .Values.stateInit | default dict -}}
+{{- $img := $si.image | default dict -}}
+{{- $policy := $img.pullPolicy | default "IfNotPresent" | toString -}}
+{{- if not (has $policy (list "Always" "IfNotPresent" "Never")) -}}
+{{- fail "stateInit.image.pullPolicy must be Always, IfNotPresent or Never" -}}
+{{- end -}}
+{{- $policy -}}
 {{- end }}
 
 {{/*
@@ -65,10 +95,9 @@ and gid and closes their top directories to 0700.
 {{- define "aegis-agent.stateInitContainer" -}}
 {{- $psc := .Values.podSecurityContext | default dict -}}
 {{- $si := .Values.stateInit | default dict -}}
-{{- $img := $si.image | default dict -}}
 - name: prepare-state
-  image: {{ include "aegis-agent.stateInitImage" . }}
-  imagePullPolicy: {{ $img.pullPolicy | default "IfNotPresent" }}
+  image: {{ include "aegis-agent.stateInitImage" . | quote }}
+  imagePullPolicy: {{ include "aegis-agent.stateInitPullPolicy" . | quote }}
   command:
     - /bin/sh
     - -c
