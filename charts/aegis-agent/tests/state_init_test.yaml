@@ -89,6 +89,19 @@ tests:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: 'chown -R|find -L|-follow|sh -c'
 
+  # A process of the node with the agent's uid can hard-link a node file into
+  # the state directory (fs.protected_hardlinks off); chown -h does not stop
+  # that. Files with other links are never handed over, and the init fails.
+  - it: never hands over a file with other hard links
+    template: templates/daemonset.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: '\\\( -type d -o -links 1 \\\) -exec chown -h '
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'if \[ -n "\$left" \]; then\n.*\n +exit 1'
+
   # SAC4: no value reaches the init container's privileges or command.
   - it: ignores unknown stateInit keys that look like privileges
     template: templates/daemonset.yaml

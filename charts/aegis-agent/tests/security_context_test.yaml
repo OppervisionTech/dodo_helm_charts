@@ -69,7 +69,12 @@ tests:
                       chown -h 0:0 "$d"
                       chmod 0700 "$d"
                     fi
-                    find "$d" -xdev \( ! -user "$AGENT_UID" -o ! -group "$AGENT_GID" \) -exec chown -h "${AGENT_UID}:${AGENT_GID}" {} +
+                    find "$d" -xdev \( ! -user "$AGENT_UID" -o ! -group "$AGENT_GID" \) \( -type d -o -links 1 \) -exec chown -h "${AGENT_UID}:${AGENT_GID}" {} +
+                    left=$(find "$d" -xdev \( ! -user "$AGENT_UID" -o ! -group "$AGENT_GID" \) -print)
+                    if [ -n "$left" ]; then
+                      echo "prepare-state: these files have other hard links and keep their owner: $left" >&2
+                      exit 1
+                    fi
                   done
               env:
                 - name: AGENT_UID
