@@ -158,7 +158,7 @@ Docker Hub, público. Para publicar uma nova versão, dispare o workflow `helm-p
 (GitHub Actions → Helm Publish (OCI) → Run workflow) depois de dar bump no `version` do
 `Chart.yaml`.
 
-### Upgrade do `aegis-agent` para 0.3.9: modo não privilegiado como root sem capabilities
+### Upgrade do `aegis-agent` para 0.4.0: uid dedicado e init `prepare-state`
 
 Até o chart 0.3.8, o modo não privilegiado (`agent.privileged: false`, o
 padrão e o que o `get.sh --mode k8s` instala) rodava o agent com uid 65534,
@@ -166,50 +166,76 @@ embora o `values.yaml` pedisse 0: o helper do security context trocava o 0
 pelo padrão. Com esse uid, o agent não grava nos hostPath que o kubelet cria
 como root 0755, e o pod ficava em CrashLoop com "Permission denied".
 
-A partir do 0.3.9, o modo não privilegiado roda como **root (uid e gid 0) sem
-nenhuma capability**, com a raiz do container somente leitura, sem escalada
-de privilégio e com o seccomp padrão do runtime:
+A partir do 0.4.0, o modo não privilegiado roda com um **uid dedicado (61000),
+sem root e sem nenhuma capability**, com a raiz do container somente leitura,
+sem escalada de privilégio e com o seccomp padrão do runtime:
 
-- **Por que root:** é o dono dos diretórios de estado no nó, e lê os logs
-  root 0640 que o coletor de logs precisa.
-- **Por que sem capability:** os values antigos pediam `SYS_PTRACE`. Num
-  container root com o `/proc` do host montado, essa capability lê e grava a
-  raiz do host por `/host/proc/<pid>/root`, mesmo com o mount somente
-  leitura. O chart agora recusa `containerSecurityContext.addCapabilities`
-  enquanto `podSecurityContext.runAsUser` for 0.
-- **O que o agent lê no nó:** os arquivos de root dos mounts somente leitura:
-  `/var/log`, inclusive `/var/log/pods` com os logs de todos os pods do nó,
-  `/sys` e as partes de `/proc` legíveis por todos. Não lê o `environ` nem a
-  raiz de outros processos.
-- **O que a coleta perde sem `SYS_PTRACE`:** a contagem de descritores
-  abertos dos processos que não são root sem capabilities (sai `-1`) e o
-  processo de cada porta em escuta. Quem precisar disso usa
-  `agent.privileged: true`, que é root no nó.
-- **SELinux enforcing:** um container não privilegiado não grava sob
-  `/var/lib`, então o agent continua sem subir nesse modo em nós RHEL e afins.
+- **Por que não root:** root com o `/sys` e o `/proc` do host montados grava
+  nos arquivos de cgroup do nó (o mount somente leitura do Kubernetes não é
+  recursivo) e lê o `environ` e a raiz de outros processos root sem
+  capabilities. Um uid que só o agent usa não é dono de nada disso.
+- **Por que sem capability:** os values antigos pediam `SYS_PTRACE`, que lê e
+  grava a raiz do host por `/host/proc/<pid>/root`. Em container não root,
+  capability não tem efeito. O chart recusa `addCapabilities` e
+  `runAsUser: 0` nesse modo.
+- **O uid precisa ser exclusivo do agent em cada nó.** Outro processo com o
+  mesmo uid leria a memória e os arquivos do agent, e vice-versa. O 61000 fica
+  numa faixa que o systemd, as distribuições e as imagens comuns não usam. O
+  chart não enxerga os processos do nó: se o 61000 estiver em uso, escolha
+  outro em `podSecurityContext` (`runAsUser`, `runAsGroup` e `fsGroup`).
+- **O que o agent lê no nó:** os arquivos legíveis por todos em `/proc`
+  (inclusive a linha de comando de todos os processos), `/sys` e `/var/log`.
+  Com o coletor de logs (`agent.collectors.logs.enabled`), o pod ganha o grupo
+  suplementar 0 e lê também os arquivos root:root 0640, que incluem os logs de
+  todos os pods do nó e outros logs com esse modo. Sem o coletor de logs, não
+  há grupo 0.
+- **O que a coleta perde:** a contagem de descritores abertos dos outros
+  processos (sai `-1`) e o processo de cada porta em escuta. Quem precisar
+  disso usa `agent.privileged: true`, que é **root no nó**, com todas as
+  capabilities.
+
+#### O init `prepare-state`
+
+O kubelet cria `/var/lib/aegis-agent` e `/var/lib/aegis-agent-identity` como
+root 0755, e o `fsGroup` não vale para hostPath. Antes do agent, o init
+`prepare-state` passa os dois diretórios, e tudo o que há dentro, para o uid e
+o gid do agent, e fecha o topo de cada um em 0700. Na primeira subida, isso
+inclui o que o modo privilegiado tenha gravado como root, e o mesmo acontece
+quando o uid muda.
+
+- Roda como root só com `CHOWN` e `DAC_OVERRIDE`, raiz somente leitura, sem
+  escalada de privilégio e sem token da ServiceAccount. Monta só os dois
+  diretórios de estado. Comando e security context são fixos no template.
+- Imagem: `docker.io/library/busybox:1.38.0`, fixada pelo digest do índice
+  multi-arch (`stateInit.image`). Para espelhar, copie o índice inteiro e
+  mantenha o digest, por exemplo com
+  `crane copy docker.io/library/busybox@<digest> <registry>/busybox:1.38.0` ou
+  `skopeo copy --all`, e aponte `stateInit.image.repository` para o espelho.
+- Políticas de admissão que barram container root ou capability adicionada
+  precisam de uma exceção para esse init, senão nem ele nem o agent sobem.
+- **Limitações:** em nós com SELinux enforcing, ou com o buffer num PVC NFS
+  com root squash, o init não consegue mudar o dono, e o pod fica em
+  `Init:Error`.
 - **Pod Security Admission:** o namespace do agent já precisava do nível
-  `privileged` por causa dos hostPath. Root não muda isso.
+  `privileged` por causa dos hostPath. Isso não muda.
 
-Rodar como root agora é explícito: `podSecurityContext.runAsNonRoot: false`.
-Com `runAsUser: 0` e `runAsNonRoot` ausente ou `true`, o chart recusa o
-render. Ids precisam ser inteiros de 0 a 2147483647, e `runAsNonRoot` precisa
-ser booleano; texto (`--set-string`) é recusado.
-
-Como fazer o upgrade:
+#### Como fazer o upgrade
 
 - Use `helm upgrade` sem `--reuse-values`, passando de novo os seus values
   (`-f` ou `--set`), ou `--reset-then-reuse-values` (Helm 3.14 ou mais novo).
 - **Não use `--reuse-values` a partir do 0.3.8 ou anterior.** Ele renderiza com
-  os values padrão do release antigo (root sem `runAsNonRoot` e com
-  `SYS_PTRACE`), e o upgrade falha com "podSecurityContext.runAsUser is 0 but
-  podSecurityContext.runAsNonRoot is not false". Nada muda no cluster. Com só
-  `--set podSecurityContext.runAsNonRoot=false`, ele falha pela capability.
-- Values próprios com `addCapabilities` no modo não privilegiado também são
-  recusados. Remova a lista ou use `agent.privileged: true`.
+  os values padrão do release antigo (uid 0 e `SYS_PTRACE`), e o upgrade falha
+  com "podSecurityContext.runAsUser cannot be 0 in the non-privileged mode".
+  Nada muda no cluster, e os pods atuais continuam rodando.
+- Values próprios com `runAsUser: 0` ou `addCapabilities` no modo não
+  privilegiado também são recusados. Ids precisam ser inteiros de 0 a
+  2147483647, e `runAsNonRoot` precisa ser booleano; texto (`--set-string`) é
+  recusado.
 - Os nós em que o agent estava em CrashLoop sobem depois do upgrade, fazem o
-  enrollment e passam a contar no limite de hosts do plano.
+  enrollment e **passam a contar no limite de hosts do plano**.
 
-O modo privilegiado (`agent.privileged: true`) não muda.
+O modo privilegiado (`agent.privileged: true`) não muda: sem init, sem grupo
+suplementar, root com todas as capabilities.
 
 ### Upgrade do `aegis-agent` para 0.3.8: identidade do host persistida
 
