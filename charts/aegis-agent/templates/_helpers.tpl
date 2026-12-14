@@ -87,6 +87,13 @@ and gid and closes their top directories to 0700.
   hostPath.
 - chown -h and find without -L never follow a link; -xdev stays on the
   volume; names go straight to chown, never through a shell.
+- A file with other hard links is never handed over: a process of the node
+  with the agent's uid could link a node file into the state directory
+  (with fs.protected_hardlinks off), and chown -h does not stop that. The
+  init fails and names the files instead.
+- It cannot clear setuid from a file of another owner (that needs FOWNER):
+  root's setuid files are cleared by the chown, and a setuid file of the
+  agent's own uid only gives that uid.
 - It mounts the two state directories and an empty dir over the service
   account token path, so it gets no API token. Nothing from the values
   reaches its command or security context, only the validated uid and gid.
@@ -108,7 +115,12 @@ and gid and closes their top directories to 0700.
           chown -h 0:0 "$d"
           chmod 0700 "$d"
         fi
-        find "$d" -xdev \( ! -user "$AGENT_UID" -o ! -group "$AGENT_GID" \) -exec chown -h "${AGENT_UID}:${AGENT_GID}" {} +
+        find "$d" -xdev \( ! -user "$AGENT_UID" -o ! -group "$AGENT_GID" \) \( -type d -o -links 1 \) -exec chown -h "${AGENT_UID}:${AGENT_GID}" {} +
+        left=$(find "$d" -xdev \( ! -user "$AGENT_UID" -o ! -group "$AGENT_GID" \) -print)
+        if [ -n "$left" ]; then
+          echo "prepare-state: these files have other hard links and keep their owner: $left" >&2
+          exit 1
+        fi
       done
   env:
     - name: AGENT_UID
