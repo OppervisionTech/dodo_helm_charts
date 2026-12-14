@@ -281,7 +281,7 @@ must be explicit in the values, and the old defaults that
 {{- end -}}
 {{- end -}}
 {{- if and (eq $out "true") (eq (include "aegis.securityId" (dict "psc" $psc "key" "runAsUser")) "0") -}}
-{{- fail "podSecurityContext.runAsUser is 0 but podSecurityContext.runAsNonRoot is not false: set runAsNonRoot: false to run as root, or use a non-zero runAsUser. An upgrade with --reuse-values from an older chart version reuses its old defaults: upgrade without --reuse-values, or with --reset-then-reuse-values" -}}
+{{- fail "podSecurityContext.runAsUser is 0 but podSecurityContext.runAsNonRoot is not false: set runAsNonRoot: false to run as root, or use a non-zero runAsUser" -}}
 {{- end -}}
 {{- $out -}}
 {{- end }}
@@ -324,7 +324,7 @@ node, for example SYS_PTRACE reads and writes the host root through a host
 {{- $nonRoot := include "aegis.runAsNonRoot" . -}}
 {{- $caps := .Values.containerSecurityContext.addCapabilities -}}
 {{- if and $caps (eq (include "aegis.securityId" (dict "psc" $psc "key" "runAsUser")) "0") -}}
-{{- fail "containerSecurityContext.addCapabilities must be empty when podSecurityContext.runAsUser is 0: a capability on a root container can reach the node (SYS_PTRACE, for one, reads and writes the host root through a host /proc mount). Remove the capabilities; for host-level access, use the chart's privileged mode if it has one" -}}
+{{- fail "containerSecurityContext.addCapabilities must be empty when podSecurityContext.runAsUser is 0: a capability on a root container can reach the node (SYS_PTRACE, for one, reads and writes the host root through a host /proc mount). Remove the capabilities, or run the container as a non-root user" -}}
 {{- end -}}
 securityContext:
   readOnlyRootFilesystem: {{ .Values.containerSecurityContext.readOnlyRootFilesystem }}
