@@ -211,6 +211,10 @@ quando o uid muda.
   mantenha o digest, por exemplo com
   `crane copy docker.io/library/busybox@<digest> <registry>/busybox:1.38.0` ou
   `skopeo copy --all`, e aponte `stateInit.image.repository` para o espelho.
+- Se achar nos diretórios de estado um arquivo de outro dono com mais de um
+  hardlink, o init não muda o dono dele, falha (`Init:Error`) e lista o
+  arquivo no log. Um hardlink assim pode apontar para um arquivo do nó:
+  confira e apague o link antes de reiniciar o pod.
 - Políticas de admissão que barram container root ou capability adicionada
   precisam de uma exceção para esse init, senão nem ele nem o agent sobem.
 - **Limitações:** em nós com SELinux enforcing, ou com o buffer num PVC NFS
