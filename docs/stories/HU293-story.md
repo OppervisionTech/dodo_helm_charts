@@ -495,6 +495,104 @@ Mesmo ambiente da HU290: k3s `rancher/k3s:v1.37.3-k3s1` (a imagem já está no D
 
 ---
 
+## Resultado da validação no k3s local (2026-12-14, sobre `11dcb50`)
+
+Todos os passos passaram. Um desvio de ambiente se aplica a todas as etapas, e o AC12 foi provado por outro caminho.
+
+### Ambiente
+
+- **Cluster:** `rancher/k3s:v1.37.3-k3s1` num container Docker privilegiado. Um nó, que é o próprio container, onde ficam os hostPaths. Docker Desktop, kernel 6.5 linuxkit, arm64. Traefik e metrics-server desligados.
+- **Acesso:** kubeconfig isolado com a API em 127.0.0.1. Todo `kubectl` e todo `helm` passou por um wrapper que abortava se o contexto não fosse o do k3s local.
+- **Charts:** o 0.3.8 de `git archive 52b914c` e a branch de `git archive 11dcb50`, os dois com `helm dependency build`. Helm v3.19.0.
+- **Agent:** `enzotrevisan9/dodo-agent:0.3.4`, reembalada como arm64 com o mesmo filesystem e a mesma config. O binário é o mesmo, x86-64 (`e_machine` 0x3e).
+- **Init e pods de prova:** busybox 1.38.0 pelo digest do D6, baixado pelo próprio k3s.
+- **Values comuns:** `image` apontando para a reembalagem com `pullPolicy: Never`, `agent.ingestorEndpoint=localhost:50051`, `agent.disableHealthChecks=true` e `identity.mountHostMachineId=false`. O nó não tem `/etc/machine-id`, e assim o agent gera o `host-id` no diretório de identidade, o caminho que esta HU precisa exercitar.
+- **Comandos no nó:** `docker exec` no container do k3s. Os hashes estão cortados em 12 caracteres e são só de valores de teste.
+
+### Desvio de ambiente: `/tmp` para o Rosetta
+
+O binário amd64 roda no nó arm64 sob o Rosetta do Docker Desktop. No modo padrão, o agent caía com exit 133 logo depois do inventário, com a asserção `Failed to create temporary file (ThreadContextFcntl.cpp:84 create_tempfile)`. Essa mensagem é do Rosetta, não do agent.
+
+- **Prova isolada, no Docker e sem Kubernetes:** a mesma imagem, uid 61000, `--read-only` e `--cap-drop ALL`:
+  - sem `/tmp` gravável, sai com 133 e a mesma asserção;
+  - com `--tmpfs /tmp`, roda.
+- **Por que a HU290 não viu:** ela validou com `agent.privileged=true`, que usa `readOnlyRootFilesystem: false`. O 0.3.8 já tinha o root read-only no modo padrão, então esta HU não muda isso.
+- **Nos nós amd64 não há Rosetta.**
+- **Contorno, só no teste:** todos os installs e upgrades da validação usaram um post-renderer que acrescenta um `emptyDir` em `/tmp` só no container `agent`. O diff do render com e sem ele é só esse mount e esse volume. O init não muda.
+
+### Resultados
+
+- **V1 (AC11):** o 0.3.8 padrão roda como uid 65534, porque o helper antigo troca o `runAsUser: 0` dos values por 65534. O pod fica em `Error` e CrashLoop, com `Error: IO error: Permission denied (os error 13)`. O resultado é o mesmo com e sem o `/tmp` do Rosetta.
+- **V7 (AC11, SAC3),** a partir do release do V1:
+  1. `--reuse-values` falha com a mensagem do D4 para `runAsUser` 0, que termina na dica do `--reset-then-reuse-values`;
+  2. o mesmo com `--set podSecurityContext.runAsNonRoot=false`: mesma falha;
+  3. com `runAsUser`, `runAsGroup` e `fsGroup` 61000 e a capability mantida, falha pela mensagem de capability do D4. É o terceiro caso do SAC3.
+
+  Depois das três falhas, o release continua na revisão 1 (0.3.8) e o DaemonSet na geração 1.
+  - Com `--reset-then-reuse-values`, o upgrade passa (revisão 2). Os dois diretórios, que o kubelet tinha criado 0:0 0755, ficam 61000:61000 0700. O pod fica `Running` com 0 restarts por mais de 5 minutos, sem "Permission denied" e sem linha `ERROR`.
+- **V2 (AC9):** a instalação limpa num nó sem estado passa em tudo.
+  - O init termina `Completed` com código 0. O pod fica `Running` com 0 restarts por 5m12s.
+  - `/var/lib/aegis-agent` e `/var/lib/aegis-agent-identity` são 61000:61000 0700. O `find ! -user 61000 -o ! -group 61000` sai vazio.
+  - `agent-id` é 61000 0644, `host-id` é 61000 0600, e o buffer e as subpastas são 61000.
+  - O processo do agent tem:
+    - `Uid` e `Gid` 61000;
+    - `Groups: 61000`, o fsGroup, sem o 0;
+    - `CapInh`, `CapPrm`, `CapEff`, `CapBnd` e `CapAmb` zerados;
+    - `NoNewPrivs: 1` e `Seccomp: 2`.
+  - O log não tem "Permission denied".
+- **V3 (SAC2):** dois pods de prova com o security context e os mounts do render (sem o grupo 0 e com `supplementalGroups: [0]`), e duas vítimas: root com `drop: ALL` e uid 65534.
+  - Nos dois pods de prova, com `CapEff` zero:
+    - `/host/proc/1/root` e `/host/proc/1/environ`: negados;
+    - `environ` e `root` das duas vítimas: negados;
+    - gravar `cgroup.freeze` e `memory.max` da vítima root: negado.
+  - **`-writable`:** o `find` do busybox não tem `-writable`, e o `test -w` dele só olha os bits de modo. Por isso a busca foi em duas etapas:
+    1. listar o que os bits de modo deixam gravar para o uid e os grupos da prova, em `/host/sys`, `/host/proc/sys` e `/host/var/log`;
+    2. para cada candidato, ver o mount no `mountinfo` e abrir para append sem gravar nada.
+    - **Sem o grupo 0:** um candidato, `ns_last_pid` (0666).
+    - **Com o grupo 0:** 19 candidatos, todos em `/host/sys`. São 15 arquivos `remove` do PCI (0220 root:root) e quatro parâmetros, com escrita para o grupo root, de um módulo do Docker Desktop. Mais o mesmo `ns_last_pid`.
+    - Todos estão nos binds read-only (`/host/sys` ou `/host/proc`, `ro`), e o open dá `Read-only file system`. Nenhum candidato veio de submount gravável. Na prática, é o `find -writable` vazio.
+  - **Controle:** o mesmo pod como root, sem capability:
+    - lê o `environ` e o `root` da vítima root;
+    - grava o `cgroup.freeze` dela (`frozen 1`, descongelada em seguida para `frozen 0`) e o `memory.max` (o mesmo valor);
+    - não lê os da vítima 65534 nem os do pid 1.
+
+    Isso reproduz o B-1 e o B-2 e prova que o teste detecta o acesso. Todos os pods foram apagados.
+- **V4 (SAC4):**
+  - **Mounts do init no pod admitido:** os três do render (`/state/agent`, `/state/identity` e o `no-sa-token` read-only no caminho do token), sem o `kube-api-access`, que só vai para o container `agent`. O security context é o do AC3.
+  - **Symlink** plantado pelo nó em `/var/lib/aegis-agent`, apontando para `/etc/hosts`: depois do init, o próprio link é 61000. O `etc-hosts` do pod no nó continua 0:0 0644, e o `/etc/hosts` do nó também.
+  - **Diretório 0000** de outro uid (1234), com um arquivo 0600 dentro: os dois ficam 61000, com os modos mantidos, e o init termina com 0.
+  - **Hardlink** plantado pelo nó para um arquivo root 0600 fora do estado (`links=2`): o pod fica em `Init:Error`, com `prepare-state: these files have other hard links and keep their owner: /state/agent/hu293-hl`. O arquivo continua 0:0 0600. Sem o link, o pod seguinte sobe, com os mesmos sha256 de `agent-id` e `host-id`.
+- **V5 (AC10):** o 0.3.8 com `agent.privileged=true` grava tudo como root (0:0). O upgrade para a branch no modo padrão:
+  - deixa a árvore inteira 61000:61000, com o `find` vazio;
+  - mantém o sha256 de `agent-id` (`6c0d32546571`) e de `host-id` (`8d74560f1b6c`);
+  - deixa o pod `Running` com 0 restarts.
+- **V6 (AC10):** a branch padrão passa para `agent.privileged=true`.
+  - Fica sem init, roda como root com `CapEff` `000001ffffffffff`, e grava 215 arquivos 0:0 no buffer.
+  - De volta ao padrão, o init entrega toda a árvore a 61000:61000. O `find` sai vazio, com 836 arquivos `.buf`.
+  - O sha256 dos dois arquivos é o mesmo do V5 em todas as etapas, e o pod fica `Running` em todas.
+- **V8 (AC12):** `agent.collectors.logs.enabled=true` e um pod que escreve uma linha marcadora por segundo no stdout.
+  - O processo do agent tem `Groups: 0 61000` e `CapEff` zero.
+  - O log do pod é 0640 root:root, dentro de `/var/log/pods`, que é 0750 root:root. Só o grupo 0 entra.
+  - Em 2 minutos, nenhum "Permission denied" e nenhum `ERROR`.
+  - **Desvio do texto do AC12:** o agent 0.3.4 não deixa o fd aberto. Em 50 amostras de `/proc/<pid>/fd`, a cada 0,1 s, nenhum fd para `/var/log/pods`; o coletor abre e lê a cada ciclo de 1 s. A prova de leitura é outra: a linha marcadora está em 38 arquivos do buffer `p3_log`, que o agent gravou como 61000 0600.
+  - **Achado anterior a esta HU:** com o coletor ligado, o chart monta `/var/lib/docker/containers` com `hostPath` `type: Directory`, igual ao `main`. Num nó só com containerd, como o k3s, o diretório não existe e o pod não sobe. Para o V8, o diretório foi criado vazio no nó.
+- **V9 (AC7):** a instalação nova da branch com `agent.privileged=true` sobe como antes:
+  - sem init e sem o volume `no-sa-token`;
+  - `privileged: true` e `readOnlyRootFilesystem: false`;
+  - uid 0 com `CapEff` `000001ffffffffff`;
+  - estado 0:0 e nenhum "Permission denied".
+- **V10:** `helm uninstall`, namespace, o container do k3s com seus volumes anônimos (`docker rm -fv`), a imagem reembalada, o kubeconfig e as cópias dos charts foram removidos.
+  - A `rancher/k3s` fica.
+  - O busybox e a `enzotrevisan9/dodo-agent:0.3.4` original ficam no Docker local até o dev decidir.
+
+### Observação para o T2
+
+O T2 diz que o grupo 0 não dá escrita. Na verdade, o grupo 0 tem o bit de escrita em arquivos 0220 do sysfs, como o `remove` e o `rescan` do PCI, que agem no hardware sem checar capability. O que barra a escrita é só o bind read-only de `/host/sys`. Isso vale também para os submounts que o bind não cobre (cgroup2 e, nos nós reais, tracefs, debugfs e outros), desde que os arquivos deles continuem sem escrita para o grupo, como no V3.
+
+Isso reforça o D7, que só dá o grupo 0 com o coletor de logs. Também sugere `recursiveReadOnly: IfPossible` nos mounts do host como defesa em profundidade, em card próprio (era a opção 2 de 2026-12-11).
+
+---
+
 ## Resultado da implementação da versão 1 (2026-12-11)
 
 > Registro histórico. Descreve o D1 da versão 1 (root sem capabilities), que a rodada 1 do review derrubou. Os helpers (D2, D3) continuam; values, testes do modo não privilegiado, README e versão mudam na versão 2.
@@ -634,3 +732,8 @@ B-1, B-2 e B-3 derrubaram o D1 da versão 1 (root sem capabilities com os mounts
   - **textos:** `--reuse-values` por versão (B-5, D8), T5 a T8, alvo do symlink no V4 (A-6), D10 (B-7) e o setuid (A-7).
 
   A sugestão do A-7 de limpar setuid com `-perm /6000` foi descartada: no busybox, root sem `FOWNER` recebe `EPERM` ao dar `chown` num setuid de outro dono, e o init falharia. Ficaram de fora o tag numérico (B-8, o digest fixa a imagem) e o trailer dos commits (B-8, o squash reescreve a mensagem). O A-8 entra no card do Q4.
+- **2026-12-14:** Gate 3 aprovado pelo dev. Validação no k3s local, de V1 a V10, sobre `11dcb50`, com tudo passando; o resultado está na seção acima. Desvios e achados:
+  - o binário amd64 sob o Rosetta pediu um `/tmp` gravável, que um post-renderer só do teste acrescentou;
+  - o AC12 foi provado pelo buffer, porque o agent não deixa o fd do log aberto;
+  - o hostPath `/var/lib/docker/containers` com `type: Directory`, anterior a esta HU, impede o coletor de logs em nós só com containerd;
+  - o grupo 0 tem escrita nos arquivos 0220 do sysfs, barrada só pelo bind read-only (observação no T2).
