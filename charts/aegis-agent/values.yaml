@@ -39,36 +39,65 @@ serviceAccount:
   annotations: {}
 
 # Security context of the non-privileged mode (agent.privileged: false, the
-# default). The agent runs as root (uid/gid 0) without any Linux capability,
-# with a read-only root filesystem and no privilege escalation:
-# - Root writes the agent state on the node: the hostPath directories are
-#   created by the kubelet as root, mode 0755 (fsGroup does not apply to
-#   hostPath). A non-root uid cannot write there and the agent does not start.
-# - Root reads root-owned files under the read-only host mounts: /var/log
-#   (including /var/log/pods, the logs of every pod on the node), /sys and
-#   the world-readable parts of /proc.
-# - No capability: with one, a root container reaches the node. SYS_PTRACE,
-#   for one, reads and writes the host root through /host/proc/<pid>/root,
-#   even with /proc mounted read-only. The chart refuses addCapabilities
-#   while runAsUser is 0.
-# - What the process collector misses without SYS_PTRACE: open file
-#   descriptor counts of processes that are not root without capabilities
-#   (reported as -1), and the process behind each listening port.
+# default). The agent runs as a dedicated non-root uid, without any Linux
+# capability, with a read-only root filesystem and no privilege escalation:
+# - The uid must belong to the agent alone on every node. Another process
+#   with the same uid could read the agent's memory and files, and the agent
+#   could read its. 61000 sits in a range that systemd, distributions and
+#   common images leave unused. The chart cannot check the node: pick another
+#   one if 61000 is in use there.
+# - Not root and no capability: the agent cannot write the node's cgroup
+#   files through /host/sys, nor read the environment, open files or root
+#   filesystem of other processes through /host/proc.
+# - What it reads on the node: the world-readable files under /host/proc,
+#   /host/sys and /host/var/log (process command lines included) and, with
+#   the logs collector, group 0 (below).
+# - What the process collector misses: open file descriptor counts of other
+#   processes (reported as -1) and the process behind each listening port.
 #   agent.privileged: true collects them, and it is root on the node.
-# - On nodes with SELinux enforcing, a non-privileged container cannot write
-#   under /var/lib, so the agent does not start in this mode there.
-# runAsNonRoot: false makes root explicit: with runAsUser 0 and runAsNonRoot
-# missing or true, the chart refuses to render.
+# - runAsUser 0 and addCapabilities are refused in this mode. For host-level
+#   access, use agent.privileged: true.
+# - With agent.collectors.logs.enabled the pod also gets the supplementary
+#   group 0, to read the pod logs (root:root 0640 on the node). Group 0 does
+#   not give access to other processes and does not write root-owned files.
 podSecurityContext:
-  runAsNonRoot: false
-  runAsUser: 0
-  runAsGroup: 0
-  fsGroup: 0
+  runAsNonRoot: true
+  runAsUser: 61000
+  runAsGroup: 61000
+  fsGroup: 61000
 
 containerSecurityContext:
   readOnlyRootFilesystem: true
-  # Must stay empty while podSecurityContext.runAsUser is 0 (see above).
+  # Must stay empty in the non-privileged mode (see above).
   addCapabilities: []
+
+# prepare-state: init container of the non-privileged mode. The kubelet
+# creates the agent state directories on the node (/var/lib/aegis-agent and
+# /var/lib/aegis-agent-identity) as root 0755, and fsGroup does not apply to
+# hostPath. This container hands them, and everything inside, to the uid and
+# gid above, and closes the top directories to 0700.
+# - It runs as root with only CHOWN and DAC_OVERRIDE, a read-only root
+#   filesystem, no privilege escalation and no service account token. It
+#   mounts only the two state directories. Its command and security context
+#   are fixed in the template.
+# - The image is pinned by the digest of the multi-arch index. To mirror it,
+#   copy the whole index (for example with crane copy or skopeo copy --all)
+#   and keep the digest, or set repository, tag and digest to the mirror.
+# - On nodes with SELinux enforcing, or with a buffer PVC on NFS with root
+#   squash, it cannot change the owner, and the pod stays in Init:Error.
+stateInit:
+  image:
+    repository: docker.io/library/busybox
+    tag: "1.38.0"
+    digest: "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
 
 metrics:
   enabled: true
@@ -100,8 +129,9 @@ agent:
     level: info
   labels:
     environment: prod
-  # Run privileged — required for DaemonSet host monitoring (host /proc, /sys access).
-  # Set true in dev; in production use capabilities instead.
+  # Privileged mode: the agent runs as root with every capability, which is
+  # root on the node. It collects what the non-privileged mode misses (see
+  # podSecurityContext). Off by default.
   privileged: false
   # Disable liveness/readiness probes. Set true when the agent binary has no HTTP health endpoint.
   disableHealthChecks: false
