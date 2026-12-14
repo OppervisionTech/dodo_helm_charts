@@ -55,8 +55,10 @@ serviceAccount:
 # - What the process collector misses: open file descriptor counts of other
 #   processes (reported as -1) and the process behind each listening port.
 #   agent.privileged: true collects them, and it is root on the node.
-# - runAsUser 0 and addCapabilities are refused in this mode. For host-level
-#   access, use agent.privileged: true.
+# - Refused in this mode: runAsUser, runAsGroup or fsGroup 0, runAsUser 65534
+#   (nobody, the uid of other workloads, and what a missing or null runAsUser
+#   becomes) and addCapabilities. For host-level access, use
+#   agent.privileged: true.
 # - With agent.collectors.logs.enabled the pod also gets the supplementary
 #   group 0, to read the pod logs (root:root 0640 on the node). Group 0 does
 #   not give access to other processes and does not write root-owned files.

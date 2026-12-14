@@ -223,14 +223,18 @@ quando o uid muda.
 
 - Use `helm upgrade` sem `--reuse-values`, passando de novo os seus values
   (`-f` ou `--set`), ou `--reset-then-reuse-values` (Helm 3.14 ou mais novo).
-- **Não use `--reuse-values` a partir do 0.3.8 ou anterior.** Ele renderiza com
-  os values padrão do release antigo (uid 0 e `SYS_PTRACE`), e o upgrade falha
-  com "podSecurityContext.runAsUser cannot be 0 in the non-privileged mode".
-  Nada muda no cluster, e os pods atuais continuam rodando.
-- Values próprios com `runAsUser: 0` ou `addCapabilities` no modo não
-  privilegiado também são recusados. Ids precisam ser inteiros de 0 a
-  2147483647, e `runAsNonRoot` precisa ser booleano; texto (`--set-string`) é
-  recusado.
+- **Não use `--reuse-values` a partir do 0.3.8 ou anterior.** Ele renderiza só
+  com os values do release antigo (uid 0 e `SYS_PTRACE`, sem `stateInit`). Do
+  0.3.6 ao 0.3.8, o upgrade falha com "podSecurityContext.runAsUser cannot be
+  0 in the non-privileged mode", que aponta o `--reset-then-reuse-values`; nas
+  versões anteriores, falha com um erro de template no `rbac.yaml`. Nos dois
+  casos nada muda no cluster, e os pods atuais continuam rodando.
+- No modo não privilegiado, values próprios também são recusados quando têm
+  `runAsUser`, `runAsGroup` ou `fsGroup` 0, `runAsUser` 65534 (o nobody, que é
+  também o que um `runAsUser` ausente ou nulo vira) ou `addCapabilities`. Ids
+  precisam ser inteiros de 0 a 2147483647, e `runAsNonRoot` precisa ser
+  booleano; texto (`--set-string`) é recusado. Values copiados do 0.3.8 (por
+  exemplo, fixados num repo de GitOps) precisam trocar os três ids.
 - Os nós em que o agent estava em CrashLoop sobem depois do upgrade, fazem o
   enrollment e **passam a contar no limite de hosts do plano**.
 
