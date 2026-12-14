@@ -64,16 +64,18 @@ tests:
       - notExists:
           path: spec.template.spec.initContainers[0].envFrom
 
-  - it: passes 65534 when the ids are missing
+  - it: passes 65534 as the gid when runAsGroup is null
     template: templates/daemonset.yaml
     set:
-      podSecurityContext: null
+      podSecurityContext:
+        runAsUser: 1234
+        runAsGroup: null
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].env
           value:
             - name: AGENT_UID
-              value: "65534"
+              value: "1234"
             - name: AGENT_GID
               value: "65534"
 
@@ -181,6 +183,38 @@ tests:
             limits:
               cpu: 50m
               memory: 32Mi
+
+  # SAC4: the image values stay one string and cannot add fields to the
+  # init container.
+  - it: keeps the image one string, whatever the repository holds
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image:
+        repository: "busybox\n  envFrom:\n    - secretRef:\n        name: x"
+        tag: "1.38.0"
+        digest: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: "busybox\n  envFrom:\n    - secretRef:\n        name: x:1.38.0"
+      - notExists:
+          path: spec.template.spec.initContainers[0].envFrom
+
+  - it: refuses a digest that is not a sha256 digest
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image.digest: "sha256:abc\n  workingDir: /state/agent"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'stateInit\.image\.digest must be sha256:'
+
+  - it: refuses an unknown pull policy
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image.pullPolicy: "Always\n  workingDir: /state/agent"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'stateInit\.image\.pullPolicy must be Always, IfNotPresent or Never'
 
   # AC5: a missing image fails the render with a message, never a nil pointer.
   - it: refuses an empty image repository

@@ -7,7 +7,8 @@
 # - helm-unittest drops null keys; a null from --set on a chart whose
 #   defaults lack the key reaches the template as nil.
 # - The shared helpers' root paths (runAsUser 0) are stopped first by the
-#   agent's own guards, so they are checked here on another chart.
+#   agent's own guards, so they are checked here on another chart, also
+#   with -0.0, which only a values file brings (as float64).
 #
 # Usage: scripts/render-checks.sh   (from the repo root, or anywhere)
 set -euo pipefail
@@ -16,6 +17,8 @@ cd "$(dirname "$0")/.."
 
 fails=0
 out=""
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp}"' EXIT
 
 render() {
   local chart=$1
@@ -117,6 +120,24 @@ expect_render "ingestor: a capability on a non-root container is kept" aegis-ing
 expect_render "ingestor: a null runAsNonRoot from --set means true" aegis-ingestor \
   '^ +runAsNonRoot: true$' \
   --set podSecurityContext.runAsNonRoot=null
+cat >"${tmp}/uid-neg-zero.yaml" <<'EOF'
+podSecurityContext:
+  runAsUser: -0.0
+EOF
+cat >"${tmp}/uid-neg-zero-caps.yaml" <<'EOF'
+podSecurityContext:
+  runAsNonRoot: false
+  runAsUser: -0.0
+containerSecurityContext:
+  addCapabilities:
+    - SYS_PTRACE
+EOF
+expect_fail "ingestor: uid -0.0 from a file needs runAsNonRoot false" aegis-ingestor \
+  'runAsUser is 0 but podSecurityContext\.runAsNonRoot is not false' '' \
+  -f "${tmp}/uid-neg-zero.yaml"
+expect_fail "ingestor: a capability on uid -0.0 from a file is refused" aegis-ingestor \
+  'addCapabilities must be empty when podSecurityContext\.runAsUser is 0' '' \
+  -f "${tmp}/uid-neg-zero-caps.yaml"
 
 if [ "${fails}" -gt 0 ]; then
   echo "${fails} render check(s) failed"
