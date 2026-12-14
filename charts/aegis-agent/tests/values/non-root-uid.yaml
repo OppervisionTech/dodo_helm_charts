@@ -1,0 +1,6 @@
+# Non-root ids from a values file: YAML numbers reach the template as float64.
+podSecurityContext:
+  runAsNonRoot: null
+  runAsUser: 1000
+  runAsGroup: 1001
+  fsGroup: 2000000000

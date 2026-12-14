@@ -231,17 +231,79 @@ aegis.serviceAccountName — Returns the ServiceAccount name to use.
 
 {{/*
 ----------------------------------------------------------------------
+aegis.securityId — Internal. One id of .Values.podSecurityContext
+(runAsUser, runAsGroup or fsGroup), rendered as an integer.
+  - Missing or null key: 65534.
+  - Set key: must be an integer from 0 to 2147483647, or the render fails.
+    Values files bring numbers as float64 and --set as int64; both render
+    as plain integers (never 2e+09).
+Never use `default` here: it treats 0 as missing and turns it into 65534.
+Parameters: (dict "psc" <podSecurityContext map> "key" "<id name>")
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis.securityId" -}}
+{{- $out := "65534" -}}
+{{- if hasKey .psc .key -}}
+{{- $raw := index .psc .key -}}
+{{- if not (kindIs "invalid" $raw) -}}
+{{- $isNumber := or (kindIs "int" $raw) (kindIs "int64" $raw) (kindIs "float64" $raw) -}}
+{{- if or (not $isNumber) (lt (float64 $raw) 0.0) (gt (float64 $raw) 2147483647.0) (ne (float64 $raw) (floor $raw)) -}}
+{{- fail (printf "podSecurityContext.%s must be a non-negative integer up to 2147483647, got %v (%s)" .key $raw (kindOf $raw)) -}}
+{{- end -}}
+{{- $out = int64 $raw | toString -}}
+{{- end -}}
+{{- end -}}
+{{- $out -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis.runAsNonRoot — Internal. "true" or "false", from
+.Values.podSecurityContext.runAsNonRoot (missing or null: true). The pod
+and the container render the same value, so they never disagree.
+Fails when runAsUser is 0 and runAsNonRoot is not false: running as root
+must be explicit in the values, and the old defaults that
+`helm upgrade --reuse-values` brings back must not render.
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis.runAsNonRoot" -}}
+{{- $psc := .Values.podSecurityContext | default dict -}}
+{{- if not (kindIs "map" $psc) -}}
+{{- fail (printf "podSecurityContext must be a map, got %s" (kindOf $psc)) -}}
+{{- end -}}
+{{- $out := "true" -}}
+{{- if hasKey $psc "runAsNonRoot" -}}
+{{- $raw := index $psc "runAsNonRoot" -}}
+{{- if kindIs "bool" $raw -}}
+{{- $out = toString $raw -}}
+{{- else if not (kindIs "invalid" $raw) -}}
+{{- fail (printf "podSecurityContext.runAsNonRoot must be true or false, got %v (%s)" $raw (kindOf $raw)) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $out "true") (eq (include "aegis.securityId" (dict "psc" $psc "key" "runAsUser")) "0") -}}
+{{- fail "podSecurityContext.runAsUser is 0 but podSecurityContext.runAsNonRoot is not false: set runAsNonRoot: false to run as root, or use a non-zero runAsUser" -}}
+{{- end -}}
+{{- $out -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
 aegis.podSecurityContext — Pod-level security context.
 Follows CIS Kubernetes Benchmark:
   runAsNonRoot, fsGroup, seccompProfile.
+Ids and runAsNonRoot come from .Values.podSecurityContext (see
+aegis.securityId and aegis.runAsNonRoot). Root (runAsUser 0) only with
+runAsNonRoot: false set explicitly.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis.podSecurityContext" -}}
+{{- $psc := .Values.podSecurityContext | default dict -}}
+{{- $nonRoot := include "aegis.runAsNonRoot" . -}}
 securityContext:
-  runAsNonRoot: true
-  runAsUser: {{ .Values.podSecurityContext.runAsUser | default 65534 }}
-  runAsGroup: {{ .Values.podSecurityContext.runAsGroup | default 65534 }}
-  fsGroup: {{ .Values.podSecurityContext.fsGroup | default 65534 }}
+  runAsNonRoot: {{ $nonRoot }}
+  runAsUser: {{ include "aegis.securityId" (dict "psc" $psc "key" "runAsUser") }}
+  runAsGroup: {{ include "aegis.securityId" (dict "psc" $psc "key" "runAsGroup") }}
+  fsGroup: {{ include "aegis.securityId" (dict "psc" $psc "key" "fsGroup") }}
   seccompProfile:
     type: RuntimeDefault
 {{- end }}
@@ -251,13 +313,23 @@ securityContext:
 aegis.containerSecurityContext — Container-level security context.
 Follows CIS Kubernetes Benchmark:
   readOnlyRootFilesystem, drop ALL capabilities, no privilege escalation.
+runAsNonRoot is the pod's (aegis.runAsNonRoot). A root pod (runAsUser 0)
+gets no added capability: on a root container a capability can reach the
+node, for example SYS_PTRACE reads and writes the host root through a host
+/proc mount (/proc/<pid>/root), even when that mount is read-only.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis.containerSecurityContext" -}}
+{{- $psc := .Values.podSecurityContext | default dict -}}
+{{- $nonRoot := include "aegis.runAsNonRoot" . -}}
+{{- $caps := .Values.containerSecurityContext.addCapabilities -}}
+{{- if and $caps (eq (include "aegis.securityId" (dict "psc" $psc "key" "runAsUser")) "0") -}}
+{{- fail "containerSecurityContext.addCapabilities must be empty when podSecurityContext.runAsUser is 0: a capability on a root container can reach the node (SYS_PTRACE, for one, reads and writes the host root through a host /proc mount). Remove the capabilities, or run the container as a non-root user" -}}
+{{- end -}}
 securityContext:
   readOnlyRootFilesystem: {{ .Values.containerSecurityContext.readOnlyRootFilesystem }}
   allowPrivilegeEscalation: false
-  runAsNonRoot: true
+  runAsNonRoot: {{ $nonRoot }}
   capabilities:
     drop:
       - ALL

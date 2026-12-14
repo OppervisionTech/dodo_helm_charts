@@ -1,0 +1,300 @@
+# The prepare-state init container and the agent's supplemental group 0
+# (HU293).
+#
+# The kubelet creates the two state hostPaths as root 0755, and fsGroup does
+# not apply to hostPath, so a root init container hands them to the agent uid.
+# It gets CHOWN and DAC_OVERRIDE only, mounts the two state directories and an
+# empty dir over the service account token path, and nothing in the values
+# changes its command or its security context. The exact container is pinned
+# in security_context_test.yaml; this suite covers what the values change.
+#
+# Group 0 is only for the logs collector: the pod log files are 0640
+# root:root.
+suite: aegis-agent prepare-state init container and log group (HU293)
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  # AC3: one init container, whatever the identity, buffer and logs settings.
+  - it: keeps one init container with the three mounts with a pvc buffer, logs and no machine-id
+    template: templates/daemonset.yaml
+    set:
+      buffer.type: pvc
+      identity.mountHostMachineId: false
+      agent.collectors.logs.enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          value:
+            - name: buffer
+              mountPath: /state/agent
+            - name: host-identity
+              mountPath: /state/identity
+            - name: no-sa-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.capabilities
+          value:
+            drop:
+              - ALL
+            add:
+              - CHOWN
+              - DAC_OVERRIDE
+
+  - it: passes the configured uid and gid to the init container
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext:
+        runAsNonRoot: true
+        runAsUser: 1234
+        runAsGroup: 4321
+        fsGroup: 4321
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].env
+          value:
+            - name: AGENT_UID
+              value: "1234"
+            - name: AGENT_GID
+              value: "4321"
+      - notExists:
+          path: spec.template.spec.initContainers[0].envFrom
+
+  - it: passes 65534 as the gid when runAsGroup is null
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext:
+        runAsUser: 1234
+        runAsGroup: null
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].env
+          value:
+            - name: AGENT_UID
+              value: "1234"
+            - name: AGENT_GID
+              value: "65534"
+
+  - it: never follows links nor walks out of the volume
+    template: templates/daemonset.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'find "\$d" -xdev .* -exec chown -h '
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'chown -R|find -L|-follow|sh -c'
+
+  # A process of the node with the agent's uid can hard-link a node file into
+  # the state directory (fs.protected_hardlinks off); chown -h does not stop
+  # that. Files with other links are never handed over, and the init fails.
+  - it: never hands over a file with other hard links
+    template: templates/daemonset.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: '\\\( -type d -o -links 1 \\\) -exec chown -h '
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'if \[ -n "\$left" \]; then\n.*\n +exit 1'
+
+  # SAC4: no value reaches the init container's privileges or command.
+  - it: ignores unknown stateInit keys that look like privileges
+    template: templates/daemonset.yaml
+    set:
+      stateInit.securityContext:
+        privileged: true
+      stateInit.capabilities: [SYS_ADMIN]
+      stateInit.command: ["/bin/sh", "-c", "id"]
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: '^set -eu\n'
+
+  - it: adds the empty dir that hides the token from the init container
+    template: templates/daemonset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: no-sa-token
+            emptyDir:
+              sizeLimit: 1Mi
+
+  # AC6: the image is configurable for mirrors.
+  - it: uses the configured image
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image:
+        repository: registry.example.com/mirror/busybox
+        tag: "1.38.0"
+        digest: sha256:0000000000000000000000000000000000000000000000000000000000000001
+        pullPolicy: Always
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: registry.example.com/mirror/busybox:1.38.0@sha256:0000000000000000000000000000000000000000000000000000000000000001
+      - equal:
+          path: spec.template.spec.initContainers[0].imagePullPolicy
+          value: Always
+
+  - it: uses repository:tag when the digest is empty
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image.digest: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: docker.io/library/busybox:1.38.0
+
+  - it: uses repository@digest when the tag is empty
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image.tag: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: docker.io/library/busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+
+  # Helm merges a map from the values into the default one, so every key is
+  # set here.
+  - it: uses the configured resources
+    template: templates/daemonset.yaml
+    set:
+      stateInit.resources:
+        requests:
+          cpu: 5m
+          memory: 8Mi
+        limits:
+          cpu: 50m
+          memory: 32Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].resources
+          value:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+
+  # SAC4: the image values stay one string and cannot add fields to the
+  # init container.
+  - it: keeps the image one string, whatever the repository holds
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image:
+        repository: "busybox\n  envFrom:\n    - secretRef:\n        name: x"
+        tag: "1.38.0"
+        digest: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: "busybox\n  envFrom:\n    - secretRef:\n        name: x:1.38.0"
+      - notExists:
+          path: spec.template.spec.initContainers[0].envFrom
+
+  - it: refuses a digest that is not a sha256 digest
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image.digest: "sha256:abc\n  workingDir: /state/agent"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'stateInit\.image\.digest must be sha256:'
+
+  - it: refuses an unknown pull policy
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image.pullPolicy: "Always\n  workingDir: /state/agent"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'stateInit\.image\.pullPolicy must be Always, IfNotPresent or Never'
+
+  # AC5: a missing image fails the render with a message, never a nil pointer.
+  - it: refuses an empty image repository
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image.repository: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'stateInit\.image\.repository is required'
+
+  - it: refuses a missing stateInit
+    template: templates/daemonset.yaml
+    set:
+      stateInit: null
+    asserts:
+      - failedTemplate:
+          errorPattern: 'stateInit\.image\.repository is required'
+
+  - it: refuses an image with neither tag nor digest
+    template: templates/daemonset.yaml
+    set:
+      stateInit.image.tag: ""
+      stateInit.image.digest: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'stateInit\.image needs a tag or a digest'
+
+  # AC2: group 0 only with the logs collector.
+  - it: adds group 0 with the logs collector
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 61000
+            runAsGroup: 61000
+            fsGroup: 61000
+            seccompProfile:
+              type: RuntimeDefault
+            supplementalGroups:
+              - 0
+
+  - it: adds no supplemental group without the logs collector
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.supplementalGroups
+
+  # AC7: the privileged mode gets neither the init container nor group 0.
+  - it: adds no init container, token dir or group in the privileged mode
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      agent.collectors.logs.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+      - notExists:
+          path: spec.template.spec.securityContext.supplementalGroups
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: no-sa-token
+            emptyDir:
+              sizeLimit: 1Mi

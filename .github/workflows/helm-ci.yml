@@ -120,6 +120,10 @@ jobs:
               helm unittest "$chart"
             fi
           done
+      # helm-unittest gives numbers only as float64 and drops null keys; this
+      # renders with the real Helm, --set (int64) and --set ...=null (HU293).
+      - name: Render checks
+        run: ./scripts/render-checks.sh
 
   security-scan:
     runs-on: ubuntu-latest

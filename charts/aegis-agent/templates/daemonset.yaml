@@ -39,7 +39,15 @@ spec:
         runAsGroup: 0
         fsGroup: 0
       {{- else }}
+      {{- include "aegis-agent.nonPrivilegedGuards" . }}
       {{- include "aegis.podSecurityContext" . | nindent 6 }}
+        {{- if .Values.agent.collectors.logs.enabled }}
+        # Group 0 reads the pod logs, root:root 0640 on the node.
+        supplementalGroups:
+          - 0
+        {{- end }}
+      initContainers:
+        {{- include "aegis-agent.stateInitContainer" . | nindent 8 }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -210,6 +218,13 @@ spec:
           persistentVolumeClaim:
             claimName: {{ include "aegis.fullname" . }}-buffer
           {{- end }}
+        {{- if not .Values.agent.privileged }}
+        # Mounted over the service account token path of the prepare-state
+        # init container, so it runs without an API token.
+        - name: no-sa-token
+          emptyDir:
+            sizeLimit: 1Mi
+        {{- end }}
         {{- if .Values.tls.secretName }}
         - name: tls
           secret:

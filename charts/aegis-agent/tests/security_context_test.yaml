@@ -12,10 +12,15 @@
 #
 # Origin: HU290 (SAC4), which added the host identity volume without new
 # privileges.
-# runAsUser/runAsGroup/fsGroup 65534 in non-privileged mode is today's render,
-# not the intent of values.yaml (runAsUser: 0): the aegis.podSecurityContext
-# helper turns 0 into 65534 with `default`. That bug has its own card, which
-# will change these expectations on purpose.
+# HU293 changed the non-privileged mode on purpose:
+# - the agent runs as a dedicated non-root uid (61000) without any
+#   capability. As root it could write the node's cgroup files through the
+#   host /sys mount and read other root processes through the host /proc
+#   mount; with SYS_PTRACE it could read and write the host root;
+# - a prepare-state init container, root with CHOWN and DAC_OVERRIDE only,
+#   hands the two state directories to that uid. It mounts nothing but them
+#   and an empty dir over the service account token path;
+# - the privileged mode does not change: no init container, same volumes.
 suite: aegis-agent host access and privileges (render guard)
 templates:
   - templates/daemonset.yaml
@@ -34,9 +39,9 @@ tests:
           path: spec.template.spec.securityContext
           value: &podNonPrivileged
             runAsNonRoot: true
-            runAsUser: 65534
-            runAsGroup: 65534
-            fsGroup: 65534
+            runAsUser: 61000
+            runAsGroup: 61000
+            fsGroup: 61000
             seccompProfile:
               type: RuntimeDefault
       - equal:
@@ -48,11 +53,64 @@ tests:
             capabilities:
               drop:
                 - ALL
-              add:
-                - SYS_PTRACE
+      - equal:
+          path: spec.template.spec.initContainers
+          value: &initContainers
+            - name: prepare-state
+              image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  for d in /state/agent /state/identity; do
+                    if [ "$(stat -c '%u:%g %a' "$d")" != "${AGENT_UID}:${AGENT_GID} 700" ]; then
+                      chown -h 0:0 "$d"
+                      chmod 0700 "$d"
+                    fi
+                    find "$d" -xdev \( ! -user "$AGENT_UID" -o ! -group "$AGENT_GID" \) \( -type d -o -links 1 \) -exec chown -h "${AGENT_UID}:${AGENT_GID}" {} +
+                    left=$(find "$d" -xdev \( ! -user "$AGENT_UID" -o ! -group "$AGENT_GID" \) -print)
+                    if [ -n "$left" ]; then
+                      echo "prepare-state: these files have other hard links and keep their owner: $left" >&2
+                      exit 1
+                    fi
+                  done
+              env:
+                - name: AGENT_UID
+                  value: "61000"
+                - name: AGENT_GID
+                  value: "61000"
+              securityContext:
+                runAsUser: 0
+                runAsGroup: 0
+                runAsNonRoot: false
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                  add:
+                    - CHOWN
+                    - DAC_OVERRIDE
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              volumeMounts:
+                - name: buffer
+                  mountPath: /state/agent
+                - name: host-identity
+                  mountPath: /state/identity
+                - name: no-sa-token
+                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  readOnly: true
       - equal:
           path: spec.template.spec.volumes
-          value: &volumesWithoutMachineId
+          value: &volumesNonPrivilegedWithoutMachineId
             - name: config
               configMap:
                 name: RELEASE-NAME-aegis-agent
@@ -76,6 +134,9 @@ tests:
               hostPath:
                 path: /var/lib/aegis-agent
                 type: DirectoryOrCreate
+            - name: no-sa-token
+              emptyDir:
+                sizeLimit: 1Mi
       - equal:
           path: spec.template.spec.containers[0].volumeMounts
           value: &mountsWithoutMachineId
@@ -119,8 +180,11 @@ tests:
           path: spec.template.spec.containers[0].securityContext
           value: *containerNonPrivileged
       - equal:
+          path: spec.template.spec.initContainers
+          value: *initContainers
+      - equal:
           path: spec.template.spec.volumes
-          value: &volumesWithMachineId
+          value: &volumesNonPrivilegedWithMachineId
             - name: config
               configMap:
                 name: RELEASE-NAME-aegis-agent
@@ -148,6 +212,9 @@ tests:
               hostPath:
                 path: /var/lib/aegis-agent
                 type: DirectoryOrCreate
+            - name: no-sa-token
+              emptyDir:
+                sizeLimit: 1Mi
       - equal:
           path: spec.template.spec.containers[0].volumeMounts
           value: &mountsWithMachineId
@@ -198,9 +265,34 @@ tests:
           value: &containerPrivileged
             privileged: true
             readOnlyRootFilesystem: false
+      - notExists:
+          path: spec.template.spec.initContainers
       - equal:
           path: spec.template.spec.volumes
-          value: *volumesWithoutMachineId
+          value: &volumesWithoutMachineId
+            - name: config
+              configMap:
+                name: RELEASE-NAME-aegis-agent
+            - name: proc
+              hostPath:
+                path: /proc
+                type: Directory
+            - name: sys
+              hostPath:
+                path: /sys
+                type: Directory
+            - name: varlog
+              hostPath:
+                path: /var/log
+                type: Directory
+            - name: host-identity
+              hostPath:
+                path: /var/lib/aegis-agent-identity
+                type: DirectoryOrCreate
+            - name: buffer
+              hostPath:
+                path: /var/lib/aegis-agent
+                type: DirectoryOrCreate
       - equal:
           path: spec.template.spec.containers[0].volumeMounts
           value: *mountsWithoutMachineId
@@ -227,9 +319,38 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].securityContext
           value: *containerPrivileged
+      - notExists:
+          path: spec.template.spec.initContainers
       - equal:
           path: spec.template.spec.volumes
-          value: *volumesWithMachineId
+          value: &volumesWithMachineId
+            - name: config
+              configMap:
+                name: RELEASE-NAME-aegis-agent
+            - name: proc
+              hostPath:
+                path: /proc
+                type: Directory
+            - name: sys
+              hostPath:
+                path: /sys
+                type: Directory
+            - name: varlog
+              hostPath:
+                path: /var/log
+                type: Directory
+            - name: machine-id
+              hostPath:
+                path: /etc/machine-id
+                type: File
+            - name: host-identity
+              hostPath:
+                path: /var/lib/aegis-agent-identity
+                type: DirectoryOrCreate
+            - name: buffer
+              hostPath:
+                path: /var/lib/aegis-agent
+                type: DirectoryOrCreate
       - equal:
           path: spec.template.spec.containers[0].volumeMounts
           value: *mountsWithMachineId
@@ -256,8 +377,11 @@ tests:
           path: spec.template.spec.containers[0].securityContext
           value: *containerNonPrivileged
       - equal:
+          path: spec.template.spec.initContainers
+          value: *initContainers
+      - equal:
           path: spec.template.spec.volumes
-          value: *volumesWithMachineId
+          value: *volumesNonPrivilegedWithMachineId
       - equal:
           path: spec.template.spec.containers[0].volumeMounts
           value: *mountsWithMachineId

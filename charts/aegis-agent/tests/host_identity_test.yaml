@@ -181,8 +181,11 @@ tests:
       workflows.allowScripts: true
     asserts: *identity
 
-  # SAC2: one mount, in the agent container only, nothing else on it
-  - it: mounts the host identity once, in the only container, without init containers
+  # SAC2: one mount in the agent container, nothing else on it. Since HU293
+  # the non-privileged mode has one init container, prepare-state, that
+  # mounts it at /state/identity to hand it to the agent uid
+  # (state_init_test.yaml pins its mounts); the privileged mode has none.
+  - it: mounts the host identity once in the agent container and once in prepare-state
     template: templates/daemonset.yaml
     asserts:
       - lengthEqual:
@@ -196,6 +199,30 @@ tests:
           count: 1
       - contains:
           path: spec.template.spec.volumes
+          content:
+            name: host-identity
+          any: true
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - contains:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          content:
+            name: host-identity
+            mountPath: /state/identity
+          count: 1
+
+  - it: mounts the host identity once, in the only container, without init containers in the privileged mode
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
           content:
             name: host-identity
           any: true
