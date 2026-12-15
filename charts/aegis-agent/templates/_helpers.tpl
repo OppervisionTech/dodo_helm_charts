@@ -278,9 +278,14 @@ aegis-agent.upstream — The TLS mode of the agent's upstream (HU314):
 or "loopback" (no Secret, plaintext to a loopback endpoint).
 The agent (0.3.0 or newer) refuses plaintext outside loopback, so every
 other combination fails the render instead of a pod in CrashLoop.
-- A null Secret name is empty, as for the DaemonSet's `if`; any other
+- tls and apiKey must be maps (a null from --set tls=null removes them).
+  A null Secret name is empty, as for the DaemonSet's `if`; any other
   non-text value fails, so the ConfigMap and the DaemonSet always agree on
   the mode.
+- The DaemonSet writes the two Secret names unquoted, so a name must be a
+  DNS-1123 subdomain that YAML keeps as text: names like null, true, yes
+  or 123 would turn into another type, and a line break would add YAML.
+  A Secret with such a name needs a new name; the message never prints it.
 - agent.ingestorEndpoint is host:port, no scheme, port 1-65535, without
   '@', '/' or spaces (the agent refuses them too). The host is what comes
   before the last ':' (an IPv6 host keeps its brackets).
@@ -314,12 +319,30 @@ userinfo (up to the last '@') masked as ***.
 {{- if or (eq $port "") (eq $host "") (regexMatch `[@/[:space:]]` $ep) (lt $portNum 1) (gt $portNum 65535) -}}
 {{- fail (printf "agent.ingestorEndpoint %q must be host:port, without a scheme, '@', '/' or spaces and with a port from 1 to 65535 (for example grpc.stg.dodo.oppervision.com.br:443)" $shown) -}}
 {{- end -}}
+{{- range $key := list "tls" "apiKey" -}}
+{{- $m := index $.Values $key -}}
+{{- if kindIs "invalid" $m -}}
+{{- fail (printf "%s must be a map (with secretName), got null" $key) -}}
+{{- else if not (kindIs "map" $m) -}}
+{{- fail (printf "%s must be a map (with secretName), got %s" $key (kindOf $m)) -}}
+{{- end -}}
+{{- end -}}
 {{- $tls := .Values.tls.secretName -}}
 {{- $api := .Values.apiKey.secretName -}}
+{{- $dns := `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` -}}
 {{- range $pair := list (list "tls.secretName" $tls) (list "apiKey.secretName" $api) -}}
 {{- $v := index $pair 1 -}}
 {{- if not (or (kindIs "invalid" $v) (kindIs "string" $v)) -}}
-{{- fail (printf "%s must be a string (a Secret name) or empty, got %s" (index $pair 0) (kindOf $v)) -}}
+{{- fail (printf "%s must be a string (a Secret name) or empty, got %s. --set reads true, false and numbers as such: pass text with --set-string or quotes in a values file. Names that YAML reads as null, a boolean or a number are refused anyway, because the DaemonSet writes the name unquoted: rename such a Secret." (index $pair 0) (kindOf $v)) -}}
+{{- end -}}
+{{- if and (kindIs "string" $v) (ne $v "") -}}
+{{- $usable := and (le (len $v) 253) (regexMatch $dns $v) -}}
+{{- if $usable -}}
+{{- $usable = kindIs "string" (fromYaml (printf "v: %s" $v)).v -}}
+{{- end -}}
+{{- if not $usable -}}
+{{- fail (printf "%s is not a usable Secret name: use a DNS-1123 name (lowercase letters, digits, '-' and '.', up to 253 characters) that YAML does not read as null, a boolean or a number, because the DaemonSet writes the name unquoted. A Secret named null, true or 123 needs a new name." (index $pair 0)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if kindIs "invalid" $tls -}}{{- $tls = "" -}}{{- end -}}
