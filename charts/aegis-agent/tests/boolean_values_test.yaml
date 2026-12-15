@@ -530,6 +530,105 @@ tests:
       - failedTemplate:
           errorPattern: '^tolerateMasters must be a boolean \(true or false\), got 1 \(float64\)'
 
+  # SAC1: other spellings of false, as text, on the root and control plane
+  # switches.
+  - it: refuses agent.privileged as the text 'False'
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "False"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "False" \(string\)'
+
+  - it: refuses agent.privileged as the text '0'
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "0"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "0" \(string\)'
+
+  - it: refuses tolerateMasters as the text 'False'
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "False"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "False" \(string\)'
+
+  - it: refuses tolerateMasters as the text '0'
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "0"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "0" \(string\)'
+
+  # SAC2 to SAC5: a number fails on the other security booleans too.
+  - it: refuses B3 agent.collectors.logs.mountDockerContainers as the number 1
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.mountDockerContainers: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.mountDockerContainers must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B5 workflows.createNamespaces as the number 1
+    template: templates/daemonset.yaml
+    set:
+      workflows.createNamespaces: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.createNamespaces must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B6 workflows.allowHttp as the number 1
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowHttp: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowHttp must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B8 serviceAccount.create as the number 1
+    template: templates/daemonset.yaml
+    set:
+      serviceAccount.create: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^serviceAccount\.create must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B9 networkPolicy.enabled as the number 1
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.enabled: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B10 networkPolicy.allowDNS as the number 1
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.allowDNS: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.allowDNS must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B11 identity.mountHostMachineId as the number 1
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^identity\.mountHostMachineId must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B13 containerSecurityContext.readOnlyRootFilesystem as the number 1
+    template: templates/daemonset.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got 1 \(float64\)'
+
   # AC3: the other seven booleans (B14 to B20) follow the same rule.
   - it: refuses agent.disableHealthChecks as the text 'false'
     template: templates/daemonset.yaml
