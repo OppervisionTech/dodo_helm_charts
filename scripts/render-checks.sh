@@ -123,10 +123,9 @@ expect_render "agent: the privileged mode still renders with --set" aegis-agent 
   --set agent.privileged=true
 
 echo "--- aegis-agent: booleans are true or false (HU313)"
-# Every key of the agent values.yaml whose default is a boolean, as a dotted
-# path, from the indent (2 spaces). A boolean inside a list has no path that
-# --set reaches, so it stops the script instead of being skipped.
-if ! bool_paths=$(awk '
+# list_bools FILE: every key of a values file whose value is a boolean, as
+# a dotted path.
+cat >"${tmp}/list-bools.awk" <<'AWK'
   /^[[:space:]]*(#|$)/ { next }
   {
     match($0, /^ */)
@@ -162,8 +161,88 @@ if ! bool_paths=$(awk '
     print path
   }
   END { exit bad }
-' charts/aegis-agent/values.yaml) || ! grep -qx 'agent\.privileged' <<<"${bool_paths}"; then
+AWK
+list_bools() {
+  awk -f "${tmp}/list-bools.awk" "$1"
+}
+
+# parser_rejects <name> <values text> <regex the error must match>
+parser_rejects() {
+  local name=$1 pattern=$3
+  printf '%s' "$2" >"${tmp}/parser.yaml"
+  if out=$(list_bools "${tmp}/parser.yaml" 2>&1); then
+    ko "${name}" "accepted, expected a failure"
+    return
+  fi
+  if ! grep -Eq -- "${pattern}" <<<"${out}"; then
+    ko "${name}" "error does not match /${pattern}/"
+    return
+  fi
+  ok "${name}"
+}
+
+# parser_lists <name> <values text> <the paths it must list, one per line>
+parser_lists() {
+  local name=$1 want=$3
+  printf '%s' "$2" >"${tmp}/parser.yaml"
+  if ! out=$(list_bools "${tmp}/parser.yaml" 2>&1); then
+    ko "${name}" "failed, expected the list"
+    return
+  fi
+  if [ "${out}" != "${want}" ]; then
+    ko "${name}" "listed something else"
+    return
+  fi
+  ok "${name}"
+}
+
+parser_rejects "parser: a flow map with a boolean" \
+  $'agent:\n  hostNetwork: {enabled: false}\n' \
+  ':2: agent\.hostNetwork: flow collection'
+parser_rejects "parser: a flow list with a boolean" \
+  $'agent:\n  flags: [true]\n' \
+  ':2: agent\.flags: flow collection'
+parser_rejects "parser: a quoted key" \
+  $'agent:\n  "hostPID": false\n' \
+  ':2: agent: quoted key'
+parser_rejects "parser: an anchor" \
+  $'agent:\n  hostIPC: &off false\n' \
+  ':2: agent\.hostIPC: anchor, alias or tag'
+parser_rejects "parser: an alias" \
+  $'agent:\n  hostIPC: &off false\n  hostPID: *off\n' \
+  ':2: agent\.hostIPC: anchor, alias or tag'
+parser_rejects "parser: a tag" \
+  $'agent:\n  debug: !!bool false\n' \
+  ':2: agent\.debug: anchor, alias or tag'
+parser_rejects "parser: a boolean list item" \
+  $'agent:\n  flags:\n    - true\n' \
+  ':3: agent\.flags\[\]: boolean inside a list'
+parser_rejects "parser: a boolean in a map inside a list" \
+  $'agent:\n  items:\n    - name: a\n      on: true\n' \
+  ':4: agent\.items\[\]\.on: boolean inside a list'
+parser_rejects "parser: an indent that matches no open level" \
+  $'a:\n    b: 1\n  c: true\n' \
+  ':3: .*indent matches no open level'
+parser_rejects "parser: a boolean key with a dot" \
+  $'agent:\n  host.network: false\n' \
+  ':2: agent\.host\.network: key with a dot'
+parser_lists "parser: a deeper indent belongs to the key above" \
+  $'c:\n  list: x\nd:\n    deep: true\n' \
+  'd.deep'
+parser_lists "parser: y, n, yes, no, on and off are booleans" \
+  $'a:\n  b: y\n  c: N\n  d: yes\n  e: Off\n  f: "no"\n' \
+  $'a.b\na.c\na.d\na.e'
+parser_lists "parser: quoted, empty and block values are not booleans" \
+  $'a:\n  ns: ["x", \'y\']\n  e: []\n  m: {}\n  s: |\n    x: true\n  t: "true"\n  b: false # off\n' \
+  'a.b'
+parser_lists "parser: list items at the parent indent" \
+  $'a:\n- x\n- y\nb: true\n' \
+  'b'
+
+# Every key of the agent values.yaml whose default is a boolean.
+if ! bool_paths=$(list_bools charts/aegis-agent/values.yaml) || ! grep -qx 'agent\.privileged' <<<"${bool_paths}"; then
   echo "FAIL  could not list the booleans of charts/aegis-agent/values.yaml"
+  printf '%s\n' "${bool_paths:-}" | tail -n 3 | sed 's/^/      /'
   exit 1
 fi
 # The guard's own lists of keys that may be left out ($optional: then
