@@ -628,7 +628,11 @@ expect_fail "agent: --set-string agent.collectors=x is refused by the chart" aeg
   'agent\.collectors must be a map holding cpu, got "x" \(string\)' "can't evaluate|nil pointer" \
   --set-string agent.collectors=x
 echo "--- aegis-agent: upstream TLS, nulls and types from --set (HU314)"
-NEEDS_TLS='needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\..*from chart 0\.6\.0 or older.*--reset-then-reuse-values'
+NEEDS_TLS='needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values \(Helm 3\.14\+\), and if the agent talks to an in-cluster ingestor, also set agent\.ingestorEndpoint \(and enrollment\.endpoint, for self-enrollment\): the new default is the public endpoint\.'
+PAIR='is not the default endpoint, but enrollment\.endpoint is still the default one \(https://api\.stg\.dodo\.oppervision\.com\.br/v1/enroll\), where the agent would send the API key\. Pass the enrollment endpoint of your environment too: --set enrollment\.endpoint=https://<host>/v1/enroll'
+MAP='must be a map \(with secretName\), got'
+NAME='is not a usable Secret name'
+PORT='agent\.port must be an integer from 1 to 65535'
 HTTPS='enrollment\.endpoint must be an https:// URL'
 expect_fail "agent: null Secrets are empty, so the default endpoint needs TLS" aegis-agent \
   "agent\\.ingestorEndpoint \"grpc\\.stg\\.dodo\\.oppervision\\.com\\.br:443\" ${NEEDS_TLS}" "" \
@@ -637,7 +641,7 @@ expect_fail "agent: a null endpoint is refused by name" aegis-agent \
   'agent\.ingestorEndpoint must be a string \(host:port\), got null' "" \
   --set agent.ingestorEndpoint=null
 expect_fail "agent: a bool tls.secretName from --set is refused by name" aegis-agent \
-  'tls\.secretName must be a string \(a Secret name\) or empty, got bool' "" \
+  'tls\.secretName must be a string \(a Secret name\) or empty, got bool\..*--set-string' "" \
   --set tls.secretName=true
 expect_fail "agent: an int64 apiKey.secretName from --set is refused by name" aegis-agent \
   'apiKey\.secretName must be a string \(a Secret name\) or empty, got int64' "" \
@@ -648,7 +652,66 @@ expect_fail "agent: an int64 endpoint from --set is refused by name" aegis-agent
 expect_fail "agent: a null enrollment endpoint is refused in self-enrollment" aegis-agent \
   "${HTTPS}" "" \
   --set enrollment.endpoint=null
-# SAC5: messages name values, never print a Secret name or a URL's userinfo.
+# Review item 5: tls and apiKey must be maps; a null from --set removes them.
+expect_fail "agent: a null tls from --set is refused by name" aegis-agent \
+  "tls ${MAP} null" "nil pointer" \
+  --set tls=null
+expect_fail "agent: a null apiKey from --set is refused by name" aegis-agent \
+  "apiKey ${MAP} null" "nil pointer" \
+  --set apiKey=null
+expect_fail "agent: a bool tls from --set is refused by name" aegis-agent \
+  "tls ${MAP} bool" "can't evaluate" \
+  --set tls=false
+expect_fail "agent: a text apiKey from --set is refused by name" aegis-agent \
+  "apiKey ${MAP} string" "can't evaluate" \
+  --set apiKey=x
+# A Secret named null: --set-string keeps the text, but the DaemonSet writes
+# the name unquoted, so YAML would read it as null. Refused: rename it.
+expect_fail "agent: a Secret named null from --set-string is refused" aegis-agent \
+  "tls\\.secretName ${NAME}" "" \
+  --set-string tls.secretName=null
+expect_fail "agent: a Secret named 123 from --set-string is refused" aegis-agent \
+  "apiKey\\.secretName ${NAME}" "" \
+  --set-string apiKey.secretName=123
+expect_render "agent: a DNS-1123 Secret name from --set-string is kept" aegis-agent \
+  '^ +secretName: agent-tls$' \
+  --set-string tls.secretName=agent-tls
+
+# Review item 7: agent.port is an integer.
+expect_render "agent: an int64 agent.port from --set renders" aegis-agent \
+  '^ +listen: "0\.0\.0\.0:9191"$' \
+  --set agent.port=9191
+expect_fail "agent: agent.port from --set-string is refused" aegis-agent \
+  "${PORT}" "" \
+  --set-string agent.port=9191
+expect_fail "agent: agent.port 0 from --set is refused" aegis-agent \
+  "${PORT}" "" \
+  --set agent.port=0
+
+# Review item 1: a custom endpoint needs its own enrollment endpoint.
+expect_fail "agent: a custom endpoint with the default enrollment is refused" aegis-agent \
+  "agent\\.ingestorEndpoint \"ingest\\.example\\.com:443\" ${PAIR}" "" \
+  --set agent.ingestorEndpoint=ingest.example.com:443
+expect_render "agent: a custom endpoint with its own enrollment renders" aegis-agent \
+  '^ +enrollment_endpoint: "https://enroll\.example\.com/v1/enroll"$' \
+  --set agent.ingestorEndpoint=ingest.example.com:443 \
+  --set enrollment.endpoint=https://enroll.example.com/v1/enroll
+expect_fail "agent: an enrollment endpoint with a space is refused" aegis-agent \
+  "${HTTPS}" "" \
+  --set 'enrollment.endpoint=https://enroll.example.com/v1/ enroll'
+
+# SAC5 and review item 3: messages name values, never print a Secret name or
+# a URL's userinfo.
+expect_fail "agent: the userinfo of an endpoint with a scheme is masked" aegis-agent \
+  'agent\.ingestorEndpoint "https://\*\*\*@h\.example\.com:443" must be host:port' 's3cr3t' \
+  --set 'agent.ingestorEndpoint=https://svc:s3cr3t@h.example.com:443'
+expect_fail "agent: the userinfo of an endpoint without a scheme is masked" aegis-agent \
+  'agent\.ingestorEndpoint "\*\*\*@h\.example\.com:443" must be host:port' 's3cr3t' \
+  --set 'agent.ingestorEndpoint=svc:s3cr3t@h.example.com:443' \
+  --set tls.secretName= --set apiKey.secretName=
+expect_fail "agent: the userinfo is masked with the static TLS secret too" aegis-agent \
+  'must be host:port' 's3cr3t' \
+  --set 'agent.ingestorEndpoint=svc:s3cr3t@h.example.com:443' --set tls.secretName=agent-tls
 expect_fail "agent: a list Secret name is not printed" aegis-agent \
   'tls\.secretName must be a string \(a Secret name\) or empty, got slice' 's3cr3t' \
   --set 'tls.secretName={s3cr3t}'
@@ -694,7 +757,10 @@ is_loopback() {
 upstream_check() {
   local ep=$1 name mode sets want got
   IFS='|' read -r name mode sets <<<"$2"
-  local args=(--set-string "agent.ingestorEndpoint=${ep}")
+  # The enrollment endpoint is set apart from the default, so the matrix
+  # tests the TLS mode only (the endpoint/enrollment pair is checked above).
+  local args=(--set-string "agent.ingestorEndpoint=${ep}"
+    --set "enrollment.endpoint=https://enroll.example.com/v1/enroll")
   if [ -n "${sets}" ]; then
     local s x
     IFS=',' read -r -a s <<<"${sets}"
