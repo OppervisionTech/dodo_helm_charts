@@ -191,6 +191,9 @@ for path in ${bool_paths}; do
     "${re} is missing or null: set it to true or false" "" \
     --set "${path}=null"
 done
+expect_fail "agent: a long text is cut at 32 characters, not bytes" aegis-agent \
+  'got "a{31}é" \(string\)\. ' '' \
+  --set-string 'tolerateMasters=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaéé'
 expect_render "agent: a null runAsNonRoot means true" aegis-agent \
   '^ +runAsNonRoot: true$' \
   --set podSecurityContext.runAsNonRoot=null

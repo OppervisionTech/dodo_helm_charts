@@ -743,6 +743,15 @@ tests:
       - failedTemplate:
           errorPattern: '^podSecurityContext\.runAsNonRoot must be true or false, or left out, got "abcdefghijklmnopqrstuvwxyz012345" \(string\)\. '
 
+  # The cut is by character, never inside a multi-byte one.
+  - it: cuts a long text at 32 characters, not bytes
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaéé"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "a{31}é" \(string\)\. '
+
   # AC7: the boolean guard runs first; the HU293 message for the 0.3.8
   # defaults does not change.
   - it: reports the text boolean before the root uid
