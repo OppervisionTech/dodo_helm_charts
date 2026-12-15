@@ -203,6 +203,13 @@ EOF
 expect_fail "agent: \"false\" quoted in a values file is refused" aegis-agent \
   'agent\.privileged must be a boolean \(true or false\), got "false" \(string\)\. .*Use --set \(not --set-string\)' "" \
   -f "${tmp}/privileged-quoted.yaml"
+UPGRADE='For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set agent\.privileged=<true or false> \(Helm 3\.14\+\)\. Without --reuse-values or --reset-then-reuse-values, helm upgrade drops the values of the release\.'
+expect_fail "agent: a null boolean explains the upgrade that keeps the release values" aegis-agent \
+  "agent\\.privileged is missing or null: set it to true or false; deleting a null line is not enough\\. .*\\. ${UPGRADE}$" "" \
+  --set agent.privileged=null
+expect_fail "agent: a missing parent map explains the same upgrade" aegis-agent \
+  "agent is missing or null: it must be a map holding collectors\\.cpu \\(true or false\\)\\. .*--reset-then-reuse-values --set agent\\.collectors\\.cpu=<true or false> \\(Helm 3\\.14\\+\\)" "" \
+  --set agent=null
 expect_fail "agent: 0 in a values file (float64) is refused" aegis-agent \
   'agent\.privileged must be a boolean \(true or false\), got 0 \(float64\)' "" \
   -f "${tmp}/privileged-zero.yaml"
