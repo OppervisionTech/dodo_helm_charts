@@ -8,9 +8,7 @@ metadata:
 data:
   agent.yaml: |
     {{- /* The mode comes from aegis-agent.upstream (_helpers.tpl), which
-         fails the render for plaintext outside loopback (HU314). The
-         comment below renders unchanged: with neither Secret, TLS is off
-         only on a loopback endpoint. */}}
+         fails the render for plaintext outside loopback (HU314). */}}
     {{- $mode := include "aegis-agent.upstream" . }}
     {{- $staticTls := eq $mode "static" }}
     {{- $selfEnroll := eq $mode "enroll" }}
@@ -24,7 +22,8 @@ data:
     #   tls.secretName set      -> static/pre-provisioned cert, mounted at /etc/aegis/tls
     #   tls.secretName empty
     #     and apiKey.secretName -> self-enrollment, cert written to /var/lib/aegis-agent/certs
-    #   neither set              -> TLS disabled
+    #   neither set              -> loopback endpoint only, plaintext inside the pod
+    #                               (the chart refuses any other endpoint)
     tls:
       enabled: {{ or $staticTls $selfEnroll }}
       ca_cert_path: {{ if $staticTls }}"/etc/aegis/tls/ca.crt"{{ else if $selfEnroll }}"/var/lib/aegis-agent/certs/ca.pem"{{ else }}""{{ end }}
@@ -33,7 +32,8 @@ data:
       verify_server: true
 
     # HTTPS endpoint for mTLS certificate auto-enrollment on first start.
-    # Empty disables it (static tls.secretName above, or TLS disabled).
+    # Empty with the static tls.secretName above, or on a loopback endpoint
+    # without TLS.
     enrollment_endpoint: {{ if $selfEnroll }}{{ .Values.enrollment.endpoint | quote }}{{ else }}""{{ end }}
 
     buffer:

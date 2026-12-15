@@ -161,8 +161,12 @@ tls:
 # never inline the key here. Used only when tls.secretName is empty.
 # The default is the Secret get.sh creates: create it before helm install
 #   kubectl -n <namespace> create secret generic aegis-agent-credentials \
-#     --from-literal=api-key=<key>
-# or the pod waits in CreateContainerConfigError, with nothing sent.
+#     --from-file=api-key=<file with the key>
+# (or from stdin, see the README; never --from-literal, which leaves the key
+# in the shell history), or the pod waits in CreateContainerConfigError,
+# with nothing sent. Secret names are DNS-1123 names that YAML keeps as text
+# (the DaemonSet writes them unquoted): a Secret named null, true or 123 is
+# refused. A null value (--set apiKey.secretName=null) is the same as empty.
 apiKey:
   secretName: "aegis-agent-credentials"
   secretKey: "api-key"
@@ -195,6 +199,8 @@ workflows:
 # the API key there. Active only when tls.secretName is empty and
 # apiKey.secretName is set (the default); see tls.secretName above for the
 # static fallback. Pairs with agent.ingestorEndpoint: change both together.
+# The chart refuses another agent.ingestorEndpoint with this default, which
+# would send the API key to the staging enrollment (get.sh refuses it too).
 enrollment:
   endpoint: "https://api.stg.dodo.oppervision.com.br/v1/enroll"
 
@@ -259,14 +265,15 @@ networkPolicy:
   allowDNS: true
   ingress: []
   egress:
+    # gRPC to an in-cluster ingestor on port 50051 (agent.ingestorEndpoint).
     - ports:
         - protocol: TCP
-          port: 50051  # gRPC to ingestor
-    # HTTPS to the enrollment endpoint (POST /v1/enroll, /v1/token/refresh).
-    # Only needed for self-enrollment (apiKey.secretName set, tls.secretName
-    # empty) — left on unconditionally to keep this policy simple; air-gapped
-    # deployments using a static tls.secretName can drop this rule via
-    # `--set networkPolicy.egress[1]=null` or a values override.
+          port: 50051
+    # TCP 443: the default agent.ingestorEndpoint (gRPC over TLS) and the
+    # enrollment endpoint (POST /v1/enroll, /v1/token/refresh). Keep it with
+    # the defaults. To change the rules, override the whole
+    # networkPolicy.egress list in a values file (--set on one item of a
+    # list does not remove it).
     - ports:
         - protocol: TCP
           port: 443

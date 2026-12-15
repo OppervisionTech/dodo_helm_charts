@@ -2,7 +2,9 @@
 # aegis-agent — Production Environment Values
 # =============================================================================
 # Full HA. Projetado para ~1000 agentes simultâneos.
-# Buffer persistente via hostPath, mTLS obrigatório via secretRef.
+# Buffer persistente via hostPath. TLS sempre ligado: self-enrollment com o
+# Secret aegis-agent-credentials (padrão) ou certificado próprio em
+# tls.secretName.
 #
 # A produção ainda não existe (ADR pendente): o endpoint do ingestor e o do
 # enrollment vêm do values.yaml e apontam para o staging até a US de produção,
