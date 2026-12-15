@@ -17,16 +17,23 @@ instead of this message. The list also covers the values that the library
 helpers read.
 - Every boolean added to values.yaml goes in this list:
   scripts/render-checks.sh reads values.yaml and checks each one.
-- Only agent.collectors.logs.mountDockerContainers may be left out, which
-  means false (#76): --reuse-values from 0.4.x does not bring it.
-- podSecurityContext.runAsNonRoot is checked by the library
-  (aegis.runAsNonRoot), where null means true.
+- $optional may be left out, which means false:
+  agent.collectors.logs.mountDockerContainers (#76; --reuse-values from
+  0.4.x does not bring it). A null from --set leaves it out too.
+- $nullable may be left out or null: podSecurityContext.runAsNonRoot, which
+  the library then makes true (HU293). Any other value fails here, before
+  the library, whose message would print the whole value. A parent that is
+  missing or not a map is left to the library, which reports only its kind.
+- Error messages show a wrong value through aegis-agent.shownValue: never a
+  map or a list, and at most 32 characters of text.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis-agent.booleanGuards" -}}
 {{- $optional := list "agent.collectors.logs.mountDockerContainers" -}}
+{{- $nullable := list "podSecurityContext.runAsNonRoot" -}}
 {{- range $path := list
       "serviceAccount.create"
+      "podSecurityContext.runAsNonRoot"
       "containerSecurityContext.readOnlyRootFilesystem"
       "metrics.enabled"
       "agent.collectors.cpu"
@@ -47,28 +54,41 @@ helpers read.
       "networkPolicy.enabled"
       "networkPolicy.allowDNS" -}}
 {{- $keys := splitList "." $path -}}
-{{- $fix := printf "For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set %s=<true or false> (Helm 3.14+). Without --reuse-values or --reset-then-reuse-values, helm upgrade drops the values of the release." $path -}}
 {{- $last := sub (len $keys) 1 -}}
+{{- $isNullable := has $path $nullable -}}
+{{- $fix := printf "For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set %s=<true or false> (Helm 3.14+). Without --reuse-values or --reset-then-reuse-values, helm upgrade drops the values of the release." $path -}}
 {{- $node := $.Values -}}
+{{- $done := false -}}
 {{- range $i, $key := $keys -}}
+{{- if not $done -}}
 {{- $here := slice $keys 0 (add1 $i) | join "." -}}
 {{- $present := and (hasKey $node $key) (not (kindIs "invalid" (index $node $key))) -}}
+{{- $value := index $node $key -}}
 {{- if lt $i $last -}}
 {{- $rest := slice $keys (add1 $i) | join "." -}}
-{{- if not $present -}}
-{{- fail (printf "%s is missing or null: it must be a map holding %s (true or false). %s" $here $rest $fix) -}}
+{{- if $isNullable -}}
+{{- /* A missing or non-map parent is the library's to report (by kind only). */ -}}
+{{- if not (kindIs "map" $value) -}}
+{{- $done = true -}}
 {{- end -}}
-{{- $next := index $node $key -}}
-{{- if not (kindIs "map" $next) -}}
-{{- fail (printf "%s must be a map holding %s, got %s" $here $rest (include "aegis-agent.shownValue" $next)) -}}
-{{- end -}}
-{{- $node = $next -}}
 {{- else if not $present -}}
-{{- if not (and (has $path $optional) (not (hasKey $node $key))) -}}
+{{- fail (printf "%s is missing or null: it must be a map holding %s (true or false). %s" $here $rest $fix) -}}
+{{- else if not (kindIs "map" $value) -}}
+{{- fail (printf "%s must be a map holding %s, got %s" $here $rest (include "aegis-agent.shownValue" $value)) -}}
+{{- end -}}
+{{- if not $done -}}
+{{- $node = $value -}}
+{{- end -}}
+{{- else if not $present -}}
+{{- if not (or $isNullable (and (has $path $optional) (not (hasKey $node $key)))) -}}
 {{- fail (printf "%s is missing or null: set it to true or false; deleting a null line is not enough. Upgrading with --reuse-values from an older chart can leave it out. %s" $path $fix) -}}
 {{- end -}}
-{{- else if not (kindIs "bool" (index $node $key)) -}}
-{{- fail (printf "%s must be a boolean (true or false), got %s. The chart templates take any non-empty text or non-zero number as true, so \"false\" in quotes would turn it on. Use --set (not --set-string) or an unquoted true or false in the values file. %s" $path (include "aegis-agent.shownValue" (index $node $key)) $fix) -}}
+{{- else if not (kindIs "bool" $value) -}}
+{{- if $isNullable -}}
+{{- fail (printf "%s must be true or false, or left out, got %s. Use --set (not --set-string) or an unquoted true or false in the values file. %s" $path (include "aegis-agent.shownValue" $value) $fix) -}}
+{{- end -}}
+{{- fail (printf "%s must be a boolean (true or false), got %s. The chart templates take any non-empty text or non-zero number as true, so \"false\" in quotes would turn it on. Use --set (not --set-string) or an unquoted true or false in the values file. %s" $path (include "aegis-agent.shownValue" $value) $fix) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
