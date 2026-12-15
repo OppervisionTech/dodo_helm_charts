@@ -15,8 +15,12 @@ networkpolicy.yaml before daemonset.yaml: without the guard there, a parent
 that is not a map (networkPolicy: false) stops at a Go template error
 instead of this message. The list also covers the values that the library
 helpers read.
-- Every boolean added to values.yaml goes in this list:
-  scripts/render-checks.sh reads values.yaml and checks each one.
+- Every boolean added to values.yaml or read in a template condition goes
+  in this list. scripts/render-checks.sh checks both sides: each boolean of
+  values.yaml must fail as text and as null, and each .Values path read in
+  an if, with, and, or, not, ternary or default of the agent templates (or
+  of the library helpers they include) must be here or in its list of
+  values that are not booleans.
 - $optional may be left out, which means false:
   agent.collectors.logs.mountDockerContainers (#76; --reuse-values from
   0.4.x does not bring it). A null from --set leaves it out too.

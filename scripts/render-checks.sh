@@ -9,9 +9,13 @@
 # - The shared helpers' root paths (runAsUser 0) are stopped first by the
 #   agent's own guards, so they are checked here on another chart, also
 #   with -0.0, which only a values file brings (as float64).
-# - Every boolean of the aegis-agent values.yaml, read from the file itself,
-#   must refuse --set-string and --set ...=null (HU313): a boolean added to
-#   values.yaml without the chart's guard fails here.
+# - Booleans of the aegis-agent (HU313), from two sides:
+#   - every boolean of its values.yaml, read by a strict parser that fails on
+#     YAML it cannot read safely, must refuse --set-string and --set ...=null;
+#   - every .Values path that a condition reads in its templates, or in the
+#     library helpers they include, must be in the guard list or in
+#     NON_BOOLEANS (here). A boolean read by a template and missing from both,
+#     even with no default in values.yaml, fails here.
 #
 # Usage: scripts/render-checks.sh   (from the repo root, or anywhere)
 set -euo pipefail
@@ -344,8 +348,85 @@ in_list() {
 # cond_paths AGENT_TEMPLATES_DIR LIBRARY_TEMPLATES_DIR: every .Values path
 # that a condition (if, with, and, or, not, ternary, default) reads in the
 # agent templates and in the library helpers they include.
+cat >"${tmp}/cond-paths.awk" <<'AWK'
+# Nodes are the agent template files and every define; the agent ones are
+# roots, and a library define counts only when a root includes it, directly
+# or through other defines. Comments and the text inside quotes are not
+# read. $var.key counts when $var := .Values.path in the same node.
+FNR == 1 {
+  islib = (index(FILENAME, lib) == 1)
+  node = islib ? "" : "file:" FILENAME
+  if (!islib) root[node] = 1
+}
+{
+  if (match($0, /define "[^"]+"/)) {
+    node = substr($0, RSTART + 8, RLENGTH - 9)
+    if (!islib) root[node] = 1
+  }
+  if (node == "") next
+  s = $0
+  while (match(s, /include "[^"]+"/)) {
+    edges[node] = edges[node] " " substr(s, RSTART + 9, RLENGTH - 10)
+    s = substr(s, RSTART + RLENGTH)
+  }
+  s = $0
+  while (match(s, /\{\{[^}]*\}\}/)) {
+    act = substr(s, RSTART, RLENGTH)
+    s = substr(s, RSTART + RLENGTH)
+    if (act ~ /^\{\{-?[[:space:]]*\/\*/) continue
+    gsub(/"[^"]*"/, "\"\"", act)
+    a = act
+    while (match(a, /\$[A-Za-z_][A-Za-z0-9_]*[[:space:]]*:?=[[:space:]]*\$?\.Values(\.[A-Za-z0-9_]+)+/)) {
+      m = substr(a, RSTART, RLENGTH)
+      a = substr(a, RSTART + RLENGTH)
+      match(m, /^\$[A-Za-z_][A-Za-z0-9_]*/)
+      var = substr(m, 1, RLENGTH)
+      match(m, /\.Values(\.[A-Za-z0-9_]+)+/)
+      alias[node, var] = substr(m, RSTART + 8, RLENGTH - 8)
+    }
+    if (act !~ /(^|[^A-Za-z0-9_.$])(if|with|and|or|not|ternary|default)([^A-Za-z0-9_]|$)/) continue
+    a = act
+    while (match(a, /\.Values(\.[A-Za-z0-9_]+)+/)) {
+      paths[node] = paths[node] " " substr(a, RSTART + 8, RLENGTH - 8)
+      a = substr(a, RSTART + RLENGTH)
+    }
+    a = act
+    while (match(a, /\$[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+/)) {
+      m = substr(a, RSTART, RLENGTH)
+      a = substr(a, RSTART + RLENGTH)
+      match(m, /^\$[A-Za-z_][A-Za-z0-9_]*/)
+      var = substr(m, 1, RLENGTH)
+      if ((node, var) in alias) paths[node] = paths[node] " " alias[node, var] substr(m, RLENGTH + 1)
+    }
+  }
+}
+END {
+  n = 0
+  for (r in root) {
+    queue[++n] = r
+    seen[r] = 1
+  }
+  for (q = 1; q <= n; q++) {
+    k = split(edges[queue[q]], e, " ")
+    for (i = 1; i <= k; i++) {
+      if (!(e[i] in seen)) {
+        seen[e[i]] = 1
+        queue[++n] = e[i]
+      }
+    }
+  }
+  for (q = 1; q <= n; q++) {
+    k = split(paths[queue[q]], p, " ")
+    for (i = 1; i <= k; i++) found[p[i]] = 1
+  }
+  for (x in found) print x
+}
+AWK
 cond_paths() {
-  :
+  local files
+  files=$(find "$1" "$2" -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.tpl' \) | sort)
+  # shellcheck disable=SC2086 # one path per word: chart file names have no spaces
+  awk -v lib="$2/" -f "${tmp}/cond-paths.awk" ${files} | sort -u
 }
 
 # A fixture: the agent template, an alias of a values map, a library helper
@@ -387,13 +468,71 @@ fi
 # booleans: text, numbers, lists and maps, where empty means off on purpose.
 # Every other path read in a condition must be in the guard list.
 NON_BOOLEANS='
+nameOverride
+fullnameOverride
+component
+gitSha
+image.tag
+image.pullPolicy
+imagePullSecrets
+resources.requests.cpu
+resources.requests.memory
+resources.limits.cpu
+resources.limits.memory
+health.type
+health.liveness.path
+health.liveness.port
+health.liveness.initialDelay
+health.liveness.period
+health.liveness.timeout
+health.liveness.failureThreshold
+health.readiness.path
+health.readiness.port
+health.readiness.initialDelay
+health.readiness.period
+health.readiness.timeout
+health.readiness.failureThreshold
+serviceAccount.name
+serviceAccount.annotations
+podSecurityContext
+containerSecurityContext
+containerSecurityContext.addCapabilities
+stateInit
+stateInit.image
+stateInit.resources
+metrics.port
+metrics.path
+agent.logging.level
+agent.labels.environment
+tls.secretName
+apiKey.secretName
+apiKey.secretKey
+enrollmentCA.secretName
+enrollmentCA.secretKey
+workflows.httpAllow
+buffer.type
+updateStrategy.type
+tolerations
+nodeSelector
+networkPolicy.ingress
+networkPolicy.egress
+extraAnnotations
 '
 guard_paths=$(awk '
   /range \$path := list/ { f = 1; next }
   f && match($0, /"[^"]+"/) { print substr($0, RSTART + 1, RLENGTH - 2) }
   f && /-}}/ { f = 0 }
 ' charts/aegis-agent/templates/_helpers.tpl)
-for path in $(cond_paths charts/aegis-agent/templates charts/_library/templates); do
+if ! read_paths=$(cond_paths charts/aegis-agent/templates charts/_library/templates) || [ -z "${read_paths}" ]; then
+  echo "FAIL  could not list the values read in the agent template conditions"
+  exit 1
+fi
+for path in ${NON_BOOLEANS}; do
+  if ! in_list "${path}" "${read_paths}"; then
+    ko "templates: ${path} is in NON_BOOLEANS but no condition reads it" "remove it from NON_BOOLEANS"
+  fi
+done
+for path in ${read_paths}; do
   if in_list "${path}" "${guard_paths}"; then
     continue
   fi
