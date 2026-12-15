@@ -7,16 +7,13 @@ metadata:
     {{- include "aegis.labels" . | nindent 4 }}
 data:
   agent.yaml: |
-    {{- $staticTls := ne .Values.tls.secretName "" }}
-    {{- $selfEnroll := and (not $staticTls) (ne .Values.apiKey.secretName "") }}
-    {{- /* Plaintext is only acceptable to an in-cluster ingestor (a host
-         without dots, or *.svc / *.cluster.local). Anything else would ship
-         telemetry over the internet unencrypted. */}}
-    {{- $host := splitList ":" .Values.agent.ingestorEndpoint | first }}
-    {{- $inCluster := or (not (contains "." $host)) (hasSuffix ".svc" $host) (hasSuffix ".cluster.local" $host) }}
-    {{- if and (not (or $staticTls $selfEnroll)) (not $inCluster) }}
-    {{- fail (printf "agent.ingestorEndpoint %q is not in-cluster, so TLS is required: set apiKey.secretName (self-enrollment) or tls.secretName" .Values.agent.ingestorEndpoint) }}
-    {{- end }}
+    {{- /* The mode comes from aegis-agent.upstream (_helpers.tpl), which
+         fails the render for plaintext outside loopback (HU314). The
+         comment below renders unchanged: with neither Secret, TLS is off
+         only on a loopback endpoint. */}}
+    {{- $mode := include "aegis-agent.upstream" . }}
+    {{- $staticTls := eq $mode "static" }}
+    {{- $selfEnroll := eq $mode "enroll" }}
     endpoint:
       address: {{ .Values.agent.ingestorEndpoint | quote }}
       timeout_ms: 15000
@@ -33,7 +30,7 @@ data:
       ca_cert_path: {{ if $staticTls }}"/etc/aegis/tls/ca.crt"{{ else if $selfEnroll }}"/var/lib/aegis-agent/certs/ca.pem"{{ else }}""{{ end }}
       client_cert_path: {{ if $staticTls }}"/etc/aegis/tls/tls.crt"{{ else if $selfEnroll }}"/var/lib/aegis-agent/certs/agent.pem"{{ else }}""{{ end }}
       client_key_path: {{ if $staticTls }}"/etc/aegis/tls/tls.key"{{ else if $selfEnroll }}"/var/lib/aegis-agent/certs/agent-key.pem"{{ else }}""{{ end }}
-      verify_server: {{ or $staticTls $selfEnroll }}
+      verify_server: true
 
     # HTTPS endpoint for mTLS certificate auto-enrollment on first start.
     # Empty disables it (static tls.secretName above, or TLS disabled).

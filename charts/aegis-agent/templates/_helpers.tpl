@@ -270,3 +270,66 @@ and gid and closes their top directories to 0700.
       mountPath: /var/run/secrets/kubernetes.io/serviceaccount
       readOnly: true
 {{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis-agent.upstream — The TLS mode of the agent's upstream (HU314):
+"static" (tls.secretName), "enroll" (apiKey.secretName, self-enrollment)
+or "loopback" (no Secret, plaintext to a loopback endpoint).
+The agent (0.3.0 or newer) refuses plaintext outside loopback, so every
+other combination fails the render instead of a pod in CrashLoop.
+- A null Secret name is empty, as for the DaemonSet's `if`; any other
+  non-text value fails, so the ConfigMap and the DaemonSet always agree on
+  the mode.
+- agent.ingestorEndpoint is host:port, no scheme, port 1-65535. The host is
+  what comes before the last ':' (an IPv6 host keeps its brackets).
+- Loopback is a closed list, never wider than the agent's: localhost,
+  127.a.b.c (octets 0-255, no leading zeros), ::1 and [::1]. The pod has no
+  hostNetwork, so loopback never leaves the pod.
+- In the self-enrollment mode, enrollment.endpoint must be https://: the
+  agent sends the API key there.
+Messages name the values and print only the ingestor endpoint.
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis-agent.upstream" -}}
+{{- $reuse := "Upgrading with --reuse-values from chart 0.6.0 or older brings back the old empty defaults: use --reset-then-reuse-values (Helm 3.14+)." -}}
+{{- $ep := .Values.agent.ingestorEndpoint -}}
+{{- if kindIs "invalid" $ep -}}
+{{- fail "agent.ingestorEndpoint must be a string (host:port), got null" -}}
+{{- else if not (kindIs "string" $ep) -}}
+{{- fail (printf "agent.ingestorEndpoint must be a string (host:port), got %s" (kindOf $ep)) -}}
+{{- end -}}
+{{- $port := regexFind ":[0-9]{1,5}$" $ep -}}
+{{- $host := trimSuffix $port $ep -}}
+{{- $portNum := trimPrefix ":" $port | atoi -}}
+{{- if or (eq $port "") (eq $host "") (contains "://" $ep) (lt $portNum 1) (gt $portNum 65535) -}}
+{{- fail (printf "agent.ingestorEndpoint %q must be host:port, without a scheme and with a port from 1 to 65535 (for example grpc.stg.dodo.oppervision.com.br:443)" $ep) -}}
+{{- end -}}
+{{- $tls := .Values.tls.secretName -}}
+{{- $api := .Values.apiKey.secretName -}}
+{{- range $pair := list (list "tls.secretName" $tls) (list "apiKey.secretName" $api) -}}
+{{- $v := index $pair 1 -}}
+{{- if not (or (kindIs "invalid" $v) (kindIs "string" $v)) -}}
+{{- fail (printf "%s must be a string (a Secret name) or empty, got %s" (index $pair 0) (kindOf $v)) -}}
+{{- end -}}
+{{- end -}}
+{{- if kindIs "invalid" $tls -}}{{- $tls = "" -}}{{- end -}}
+{{- if kindIs "invalid" $api -}}{{- $api = "" -}}{{- end -}}
+{{- if ne $tls "" -}}
+static
+{{- else if ne $api "" -}}
+{{- $enroll := "" -}}
+{{- if kindIs "map" .Values.enrollment -}}{{- $enroll = .Values.enrollment.endpoint -}}{{- end -}}
+{{- if not (and (kindIs "string" $enroll) (hasPrefix "https://" $enroll)) -}}
+{{- fail "enrollment.endpoint must be an https:// URL in the self-enrollment mode (apiKey.secretName set, tls.secretName empty): the agent sends the API key there and refuses anything else" -}}
+{{- end -}}
+enroll
+{{- else -}}
+{{- $octet := `(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])` -}}
+{{- $loopback := or (eq $host "localhost") (regexMatch (printf `^127(\.%s){3}$` $octet) $host) (has $host (list "::1" "[::1]")) -}}
+{{- if not $loopback -}}
+{{- fail (printf "agent.ingestorEndpoint %q needs TLS: set apiKey.secretName (self-enrollment; the default is aegis-agent-credentials) or tls.secretName. The agent (0.3.0 or newer) refuses plaintext outside loopback. %s" $ep $reuse) -}}
+{{- end -}}
+loopback
+{{- end -}}
+{{- end }}
