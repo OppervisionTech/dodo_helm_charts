@@ -1,3 +1,6 @@
+# Booleans in this chart are true or false only: no quotes, no
+# --set-string, no null. Text, numbers and null fail the render (a template
+# reads any non-empty text, "false" included, as true).
 nameOverride: ""
 fullnameOverride: ""
 component: agent
@@ -136,7 +139,8 @@ agent:
     environment: prod
   # Privileged mode: the agent runs as root with every capability, which is
   # root on the node. It collects what the non-privileged mode misses (see
-  # podSecurityContext). Off by default.
+  # podSecurityContext). Off by default. A boolean: "false" in quotes or
+  # --set-string fails the render instead of turning it on.
   privileged: false
   # Disable liveness/readiness probes. Set true when the agent binary has no HTTP health endpoint.
   disableHealthChecks: false
