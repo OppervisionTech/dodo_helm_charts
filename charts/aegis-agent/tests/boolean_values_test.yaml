@@ -30,7 +30,15 @@ tests:
       agent.privileged: "false"
     asserts:
       - failedTemplate:
-          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "false" \(string\)\. .*Use --set \(not --set-string\) or an unquoted true or false in the values file\. For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set agent\.privileged=<true or false> \(Helm 3\.14\+\)\. Without --reuse-values or --reset-then-reuse-values, helm upgrade drops the values of the release\.$'
+          errorPattern: >-
+            ^agent\.privileged must be a boolean \(true or false\), got
+            "false" \(string\)\. .*Use --set \(not --set-string\) or an
+            unquoted true or false in the values file\. For an existing
+            release, keep its values and set it: helm upgrade <release>
+            <chart> -n <namespace> --reset-then-reuse-values --set
+            agent\.privileged=<true or false> \(Helm 3\.14\+\)\. Without
+            --reuse-values or --reset-then-reuse-values, helm upgrade drops
+            the values of the release\.$
 
   # AC3, SAC1 to SAC5: text fails for every security boolean (B1 to B13),
   # "true" too, and the empty text, which a template reads as false.
