@@ -281,18 +281,20 @@ other combination fails the render instead of a pod in CrashLoop.
 - A null Secret name is empty, as for the DaemonSet's `if`; any other
   non-text value fails, so the ConfigMap and the DaemonSet always agree on
   the mode.
-- agent.ingestorEndpoint is host:port, no scheme, port 1-65535. The host is
-  what comes before the last ':' (an IPv6 host keeps its brackets).
+- agent.ingestorEndpoint is host:port, no scheme, port 1-65535, without
+  '@', '/' or spaces (the agent refuses them too). The host is what comes
+  before the last ':' (an IPv6 host keeps its brackets).
 - Loopback is a closed list, never wider than the agent's: localhost,
   127.a.b.c (octets 0-255, no leading zeros), ::1 and [::1]. The pod has no
   hostNetwork, so loopback never leaves the pod.
-- In the self-enrollment mode, enrollment.endpoint must be https://: the
-  agent sends the API key there. With an endpoint other than the default,
+- In the self-enrollment mode, enrollment.endpoint must be https:// with a
+  host and without '@' or spaces: the agent sends the API key there. With an endpoint other than the default,
   the default (staging) enrollment endpoint is refused: the API key would
   go to a host the operator did not choose. get.sh refuses the same case
   (derive_enrollment_endpoint). The two defaults below match values.yaml
   and get.sh; the production US changes them together.
-Messages name the values and print only the ingestor endpoint.
+Messages name the values and print only the ingestor endpoint, with any
+userinfo (up to the last '@') masked as ***.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis-agent.upstream" -}}
@@ -305,11 +307,12 @@ Messages name the values and print only the ingestor endpoint.
 {{- else if not (kindIs "string" $ep) -}}
 {{- fail (printf "agent.ingestorEndpoint must be a string (host:port), got %s" (kindOf $ep)) -}}
 {{- end -}}
+{{- $shown := regexReplaceAll `^([a-zA-Z][a-zA-Z0-9+.-]*://)?.*@` $ep "${1}***@" -}}
 {{- $port := regexFind ":[0-9]{1,5}$" $ep -}}
 {{- $host := trimSuffix $port $ep -}}
 {{- $portNum := trimPrefix ":" $port | atoi -}}
-{{- if or (eq $port "") (eq $host "") (contains "://" $ep) (lt $portNum 1) (gt $portNum 65535) -}}
-{{- fail (printf "agent.ingestorEndpoint %q must be host:port, without a scheme and with a port from 1 to 65535 (for example grpc.stg.dodo.oppervision.com.br:443)" $ep) -}}
+{{- if or (eq $port "") (eq $host "") (regexMatch `[@/[:space:]]` $ep) (lt $portNum 1) (gt $portNum 65535) -}}
+{{- fail (printf "agent.ingestorEndpoint %q must be host:port, without a scheme, '@', '/' or spaces and with a port from 1 to 65535 (for example grpc.stg.dodo.oppervision.com.br:443)" $shown) -}}
 {{- end -}}
 {{- $tls := .Values.tls.secretName -}}
 {{- $api := .Values.apiKey.secretName -}}
@@ -326,18 +329,18 @@ static
 {{- else if ne $api "" -}}
 {{- $enroll := "" -}}
 {{- if kindIs "map" .Values.enrollment -}}{{- $enroll = .Values.enrollment.endpoint -}}{{- end -}}
-{{- if not (and (kindIs "string" $enroll) (hasPrefix "https://" $enroll)) -}}
-{{- fail "enrollment.endpoint must be an https:// URL in the self-enrollment mode (apiKey.secretName set, tls.secretName empty): the agent sends the API key there and refuses anything else" -}}
+{{- if not (and (kindIs "string" $enroll) (regexMatch `^https://[^@/[:space:]]+(/[^@[:space:]]*)?$` $enroll)) -}}
+{{- fail "enrollment.endpoint must be an https:// URL with a host and without '@' or spaces in the self-enrollment mode (apiKey.secretName set, tls.secretName empty): the agent sends the API key there and refuses anything else" -}}
 {{- end -}}
 {{- if and (ne $ep $defaultEndpoint) (eq $enroll $defaultEnrollment) -}}
-{{- fail (printf "agent.ingestorEndpoint %q is not the default endpoint, but enrollment.endpoint is still the default one (%s), where the agent would send the API key. Pass the enrollment endpoint of your environment too: --set enrollment.endpoint=https://<host>/v1/enroll (get.sh asks for --enrollment-endpoint in the same case). %s" $ep $defaultEnrollment $reuse) -}}
+{{- fail (printf "agent.ingestorEndpoint %q is not the default endpoint, but enrollment.endpoint is still the default one (%s), where the agent would send the API key. Pass the enrollment endpoint of your environment too: --set enrollment.endpoint=https://<host>/v1/enroll (get.sh asks for --enrollment-endpoint in the same case). %s" $shown $defaultEnrollment $reuse) -}}
 {{- end -}}
 enroll
 {{- else -}}
 {{- $octet := `(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])` -}}
 {{- $loopback := or (eq $host "localhost") (regexMatch (printf `^127(\.%s){3}$` $octet) $host) (has $host (list "::1" "[::1]")) -}}
 {{- if not $loopback -}}
-{{- fail (printf "agent.ingestorEndpoint %q needs TLS: set apiKey.secretName (self-enrollment; the default is aegis-agent-credentials) or tls.secretName. The agent (0.3.0 or newer) refuses plaintext outside loopback. %s" $ep $reuse) -}}
+{{- fail (printf "agent.ingestorEndpoint %q needs TLS: set apiKey.secretName (self-enrollment; the default is aegis-agent-credentials) or tls.secretName. The agent (0.3.0 or newer) refuses plaintext outside loopback. %s" $shown $reuse) -}}
 {{- end -}}
 loopback
 {{- end -}}

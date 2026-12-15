@@ -735,7 +735,7 @@ tests:
       agent.ingestorEndpoint: 'a@grpc.example.com:443'
     asserts:
       - failedTemplate:
-          errorPattern: 'agent\.ingestorEndpoint "a@grpc\.example\.com:443" must be host:port'
+          errorPattern: 'agent\.ingestorEndpoint "\*\*\*@grpc\.example\.com:443" must be host:port'
 
   - it: refuses grpc.example.com/x:443 as the ingestor endpoint
     template: templates/daemonset.yaml
