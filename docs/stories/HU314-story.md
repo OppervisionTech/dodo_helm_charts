@@ -400,6 +400,88 @@ Branch `fix/HU314-chart-tls-default`, sobre `gh/main` `86c888e` (conferido antes
 - **AC12** (k3s) com o dev. O staging não usa este chart (nada a validar lá).
 - Endpoint com espaço ou `@` no meio continua passando no render com TLS e é recusado pelo agent (D6, rejeitado copiar todas as regras).
 
+## Correções do review adversarial (2026-12-15, de novo até o Gate 3)
+
+Revisão adversarial sem bloqueante de segurança: o TLS ficou ligado em todos os caminhos testados. As correções seguiram TDD (um RED com todos os casos novos, depois um commit por item) e o chart **continua em 0.7.0**: a HU313 entra primeiro, e a sessão principal abre o PR desta depois do merge dela (o merge de teste dos revisores deu conflito só em `Chart.yaml` e `render-checks.sh`, com 269/269 testes juntos).
+
+### Commits
+- `c5f1d89` test(HU314): correções do review adversarial (RED). 46 casos do unittest e 83 render checks falhando; o nome de Secret e o `agent.port` com quebra de linha quebravam o YAML do manifesto.
+- `cc57e8e` fix: recusa endpoint próprio com o enrollment padrão do staging (item 1, e a dica do item 2).
+- `63a49f0` fix: mascara o userinfo nas mensagens e aperta os formatos (itens 3 e 4).
+- `6b34ece` fix: `tls` e `apiKey` como mapa e nomes de Secret que o YAML mantém (item 5).
+- `376893d` fix: `agent.port` inteiro de 1 a 65535 (item 7).
+- `e76d0e6` fix: comentários que não batiam com o comportamento (item 6).
+- `9907120` docs: ingestor interno, par endpoint/enrollment e Secret sem `--from-literal` (itens 2 e 6).
+- este commit: docs com esta seção.
+
+### Itens
+1. **Par endpoint/enrollment trocado.**
+   - No modo enroll, `agent.ingestorEndpoint` diferente de `grpc.stg.dodo.oppervision.com.br:443` com `enrollment.endpoint` igual a `https://api.stg.dodo.oppervision.com.br/v1/enroll` dá `fail`. A mensagem pede o enrollment do ambiente (`--set enrollment.endpoint=https://<host>/v1/enroll`) e cita o `get.sh`, que recusa o mesmo caso em `derive_enrollment_endpoint`.
+   - Os dois padrões ficam no helper, com comentário dizendo que acompanham o `values.yaml` e o `get.sh`.
+   - Modo estático e loopback não conferem o par, porque não usam o enrollment.
+   - **Values antigos de staging e prod do 0.5.0** (cópias novas em `tests/values/chart-0.5.0-values-{staging,prod}.yaml`):
+     - **Com `--reuse-values`** (sobre `chart-0.5.0-defaults.yaml`): os Secrets voltam vazios e cai no D3. Se só o `apiKey.secretName` estiver nos values do release, cai na regra do par.
+     - **Com `-f` sobre os padrões novos:** **renderizam**, porque os dois arquivos trazem endpoint e enrollment próprios, ambos diferentes do padrão. Isso segue o par que está no arquivo: TLS por self-enrollment, `aegis-ingestor:50051` e o enrollment do arquivo (`api.staging.oppervision.com.br` ou `api.oppervision.com.br`). A regra pedida (endpoint fora do padrão e enrollment padrão) não dispara aqui; os testes fixam esse comportamento. Se o dev quiser recusar também esses hosts antigos, é uma lista de hosts proibidos, fora desta correção.
+2. **README do ingestor interno.**
+   - O agent confia nas raízes públicas além do `ca_cert_path` (`crates/agent-transport/src/tls.rs`, `with_native_roots()`). Então o caso antigo ("a verificação TLS falha") estava errado: sem endpoint explícito, o agent passa a mandar a telemetria para o staging.
+   - O README agora pede `agent.ingestorEndpoint` (e o enrollment, com `apiKey.secretName`) antes do upgrade, para `tls.secretName` e para `apiKey.secretName` com o endpoint interno padrão. Também cobre o `--reuse-values`: com TLS estático o endpoint interno volta; com API key, o par é recusado.
+   - A dica do D3 passou a dizer o mesmo.
+3. **Userinfo nas mensagens.**
+   - As quatro mensagens que citam o endpoint usam `$shown`: tudo até o último `@` vira `***`, preservando só um esquema válido (`x://`).
+   - Testes no unittest (padrão com `***`) e no render-checks com `s3cr3t` proibido na saída, com esquema, sem esquema e com TLS estático.
+4. **Formatos.**
+   - `enrollment.endpoint` agora casa `^https://[^@/[:space:]]+(/[^@[:space:]]*)?$`: precisa de host e não aceita `@` nem espaço, inclusive no path. Fica contido no do agent, que recusa qualquer `@`.
+   - `agent.ingestorEndpoint` com `@`, `/` ou espaço dá a mensagem de `host:port` em qualquer modo, porque em loopback esses valores já não passavam.
+   - `" localhost:50051"` saiu do SAC3 e foi para os casos de formato.
+5. **`tls`/`apiKey` que não são mapa e nomes de Secret.**
+   - `--set tls=null`, `apiKey=null`, `tls=false` e `apiKey=x` falham por nome ("must be a map (with secretName), got ...") em vez de "nil pointer".
+   - A mensagem de tipo do nome sugere `--set-string`.
+   - **Decisão sobre o Secret chamado `null`:** recusado. O DaemonSet escreve `secretName` e `name` sem aspas (e o `daemonset.yaml` fica fora desta HU), então `--set-string tls.secretName=null` renderizava `secretName: null`. O mesmo vale para `true`, `yes`, `on`, `0x1f` e `123`, e uma quebra de linha injetava YAML.
+   - O helper exige nome DNS-1123 (até 253 caracteres) que o `fromYaml` do Helm, o mesmo parser do manifesto, devolve como texto. A mensagem não imprime o nome e diz que um Secret com esse nome precisa ser renomeado.
+   - Um nulo (`--set tls.secretName=null`) continua valendo como vazio. Documentado no `values.yaml` e no README.
+6. **Comentários.**
+   - No `agent.yaml` renderizado: "neither set -> TLS disabled" e "or TLS disabled" agora descrevem o loopback.
+   - NetworkPolicy no `values.yaml`: 443 é também o gRPC do endpoint padrão; saiu a dica de `egress[1]=null` e ficou a de trocar a lista inteira.
+   - Cabeçalho do `values-prod.yaml`.
+   - README Usage: `values/values-<env>.yaml` é formato de umbrella, e o agent instala com os padrões do staging.
+   - Criação do Secret com `read -rs` e `--from-file=api-key=/dev/stdin` no README, e `--from-file` no `values.yaml`.
+7. **`agent.port`.**
+   - Helper `aegis-agent.healthPort`: aceita só número inteiro de 1 a 65535 (int64 do `--set`, float64 de arquivo). Texto, com ou sem aspas, é recusado, porque o valor vai entre aspas no `agent.yaml`.
+   - Coletores que vão sem aspas no `agent.yaml` (`agent.collectors.cpu`, `memory`, `disk`, `network`, `processes`, `kubernetes`, `logs.enabled`): os sete estão na lista do `aegis-agent.booleanGuards` da HU313 (branch `fix/HU313-chart-booleans`, incluído no topo do `configmap.yaml` e do `daemonset.yaml`). Ficam cobertos depois do merge dela, e nenhum fica de fora. Os demais valores do `agent.yaml` já passam por `quote`.
+8. **Linhas longas.** O yamllint apontava 22 linhas (não só 3) em `upstream_tls_test.yaml`. Os padrões do bloco `tls` usam aspas duplas com quebra de linha escapada, e os `errorPattern` do D3 ficaram curtos; a mensagem completa do D3 é conferida no render-checks. Agora o yamllint não dá aviso no chart.
+
+### Fora desta correção
+- `--set networkPolicy.egress[1]=null` vira `- null` na NetworkPolicy. O problema já existia; vira card próprio, que a sessão principal abre. A dica foi tirada do `values.yaml`.
+- `apiKey.secretKey` e `enrollmentCA.secretName` também vão sem aspas no DaemonSet e não são conferidos (fora do escopo da HU; mesma classe do item 5).
+- `values/values-dev.yaml` (umbrella) ainda diz "TLS optional" no cabeçalho; o arquivo não está na lista da HU.
+
+### Desvios da lista de arquivos
+- `tests/host_identity_test.yaml`: o caso "every other setting flipped" usava endpoint próprio sem enrollment e passaria a cair na regra do par. Ganhou `enrollment.endpoint`.
+- `tests/values/chart-0.5.0-values-staging.yaml` e `chart-0.5.0-values-prod.yaml` (novos): cópias dos arquivos do `gh/main`, pedidas pelo item 1.
+
+### Testes
+- `helm unittest charts/aegis-agent`: **208/208** (110 na `upstream_tls_test.yaml`).
+- `scripts/render-checks.sh`: **215 ok** (15 antigos, 24 casos avulsos do chart e 176 da matriz do SAC1, que agora passa `enrollment.endpoint` próprio para testar só o modo TLS).
+- `make test` verde. `helm lint --strict` (padrão, staging e prod), `yamllint` e `shellcheck` limpos. O loop do job `template` (dev, qa e prod) e o render padrão (entrada do kubesec) saem não vazios, com TLS.
+- **AC2, novo resultado:** com o `main` renderizado como 0.7.0 e o `deploy-timestamp` ignorado, o diff do render do `get.sh` (endpoint padrão, TLS estático e endpoint próprio com `--enrollment-endpoint`) é só o texto dos dois comentários do item 6 e o `checksum/config` que muda por eles. Os pods de quem atualiza pelo `get.sh` reiniciam uma vez.
+
+### Mutações novas
+Todas mortas; nenhuma commitada. Números: casos do unittest que falham / render checks que falham.
+- N1, sem a regra do par: 4 / 1.
+- N2, sem a máscara do userinfo: 3 / 3.
+- N3, endpoint aceitando `@`, `/` e espaço: 6 / 2.
+- N4, enrollment conferido só pelo prefixo `https://`: 6 / 1.
+- N5, `tls`/`apiKey` sem checagem de mapa: 5 / 2.
+- N5b, `tls`/`apiKey` nulo aceito: 0 / 2 (o nulo só chega pelo `--set`).
+- N6, sem a regex DNS-1123: 3 / 0.
+- N7, sem a checagem de YAML do nome: 7 / 2.
+- N8, `agent.port` sem validação: 7 e 1 erro / 2.
+- N9, `agent.port` sem a faixa: 2 / 1.
+- N10, comentário "TLS disabled" de volta: 1 / 0.
+- N11, dica de `--reuse-values` sem o ingestor interno: 0 / 69 (a mensagem completa do D3 é conferida no render-checks).
+
+As 13 mutações da primeira rodada continuam valendo: as guardas delas não mudaram, fora o formato do endpoint, que a N3 cobre.
+
 ## Story History
 
 - **HU290** (card KTlRfPBm, #73): achado B4, origem deste card. As validações locais usaram `agent.ingestorEndpoint=localhost:50051` como contorno.
