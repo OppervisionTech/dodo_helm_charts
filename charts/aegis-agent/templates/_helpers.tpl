@@ -287,12 +287,18 @@ other combination fails the render instead of a pod in CrashLoop.
   127.a.b.c (octets 0-255, no leading zeros), ::1 and [::1]. The pod has no
   hostNetwork, so loopback never leaves the pod.
 - In the self-enrollment mode, enrollment.endpoint must be https://: the
-  agent sends the API key there.
+  agent sends the API key there. With an endpoint other than the default,
+  the default (staging) enrollment endpoint is refused: the API key would
+  go to a host the operator did not choose. get.sh refuses the same case
+  (derive_enrollment_endpoint). The two defaults below match values.yaml
+  and get.sh; the production US changes them together.
 Messages name the values and print only the ingestor endpoint.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis-agent.upstream" -}}
-{{- $reuse := "Upgrading with --reuse-values from chart 0.6.0 or older brings back the old empty defaults: use --reset-then-reuse-values (Helm 3.14+)." -}}
+{{- $defaultEndpoint := "grpc.stg.dodo.oppervision.com.br:443" -}}
+{{- $defaultEnrollment := "https://api.stg.dodo.oppervision.com.br/v1/enroll" -}}
+{{- $reuse := "Upgrading with --reuse-values from chart 0.6.0 or older brings back the old empty defaults: use --reset-then-reuse-values (Helm 3.14+), and if the agent talks to an in-cluster ingestor, also set agent.ingestorEndpoint (and enrollment.endpoint, for self-enrollment): the new default is the public endpoint." -}}
 {{- $ep := .Values.agent.ingestorEndpoint -}}
 {{- if kindIs "invalid" $ep -}}
 {{- fail "agent.ingestorEndpoint must be a string (host:port), got null" -}}
@@ -322,6 +328,9 @@ static
 {{- if kindIs "map" .Values.enrollment -}}{{- $enroll = .Values.enrollment.endpoint -}}{{- end -}}
 {{- if not (and (kindIs "string" $enroll) (hasPrefix "https://" $enroll)) -}}
 {{- fail "enrollment.endpoint must be an https:// URL in the self-enrollment mode (apiKey.secretName set, tls.secretName empty): the agent sends the API key there and refuses anything else" -}}
+{{- end -}}
+{{- if and (ne $ep $defaultEndpoint) (eq $enroll $defaultEnrollment) -}}
+{{- fail (printf "agent.ingestorEndpoint %q is not the default endpoint, but enrollment.endpoint is still the default one (%s), where the agent would send the API key. Pass the enrollment endpoint of your environment too: --set enrollment.endpoint=https://<host>/v1/enroll (get.sh asks for --enrollment-endpoint in the same case). %s" $ep $defaultEnrollment $reuse) -}}
 {{- end -}}
 enroll
 {{- else -}}
