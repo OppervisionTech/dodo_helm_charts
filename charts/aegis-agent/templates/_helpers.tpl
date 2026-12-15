@@ -24,7 +24,6 @@ helpers read.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis-agent.booleanGuards" -}}
-{{- $reuse := "Upgrading with --reuse-values from an older chart can leave it out: upgrade with --reset-then-reuse-values instead" -}}
 {{- $optional := list "agent.collectors.logs.mountDockerContainers" -}}
 {{- range $path := list
       "serviceAccount.create"
@@ -48,6 +47,7 @@ helpers read.
       "networkPolicy.enabled"
       "networkPolicy.allowDNS" -}}
 {{- $keys := splitList "." $path -}}
+{{- $fix := printf "For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set %s=<true or false> (Helm 3.14+). Without --reuse-values or --reset-then-reuse-values, helm upgrade drops the values of the release." $path -}}
 {{- $last := sub (len $keys) 1 -}}
 {{- $node := $.Values -}}
 {{- range $i, $key := $keys -}}
@@ -56,7 +56,7 @@ helpers read.
 {{- if lt $i $last -}}
 {{- $rest := slice $keys (add1 $i) | join "." -}}
 {{- if not $present -}}
-{{- fail (printf "%s is missing or null: it must be a map holding %s (true or false). %s" $here $rest $reuse) -}}
+{{- fail (printf "%s is missing or null: it must be a map holding %s (true or false). %s" $here $rest $fix) -}}
 {{- end -}}
 {{- $next := index $node $key -}}
 {{- if not (kindIs "map" $next) -}}
@@ -65,10 +65,10 @@ helpers read.
 {{- $node = $next -}}
 {{- else if not $present -}}
 {{- if not (and (has $path $optional) (not (hasKey $node $key))) -}}
-{{- fail (printf "%s is missing or null: set it to true or false. %s" $path $reuse) -}}
+{{- fail (printf "%s is missing or null: set it to true or false; deleting a null line is not enough. Upgrading with --reuse-values from an older chart can leave it out. %s" $path $fix) -}}
 {{- end -}}
 {{- else if not (kindIs "bool" (index $node $key)) -}}
-{{- fail (printf "%s must be a boolean (true or false), got %s. The chart templates take any non-empty text or non-zero number as true, so \"false\" in quotes would turn it on. Use --set (not --set-string) or an unquoted true or false in the values file; for an existing release, pass the boolean again on helm upgrade." $path (include "aegis-agent.shownValue" (index $node $key))) -}}
+{{- fail (printf "%s must be a boolean (true or false), got %s. The chart templates take any non-empty text or non-zero number as true, so \"false\" in quotes would turn it on. Use --set (not --set-string) or an unquoted true or false in the values file. %s" $path (include "aegis-agent.shownValue" (index $node $key)) $fix) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
