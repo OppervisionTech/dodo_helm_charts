@@ -473,6 +473,7 @@ fi
 NON_BOOLEANS='
 nameOverride
 fullnameOverride
+enrollment
 component
 gitSha
 image.tag
