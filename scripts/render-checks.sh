@@ -9,6 +9,9 @@
 # - The shared helpers' root paths (runAsUser 0) are stopped first by the
 #   agent's own guards, so they are checked here on another chart, also
 #   with -0.0, which only a values file brings (as float64).
+# - Every boolean of the aegis-agent values.yaml, read from the file itself,
+#   must refuse --set-string and --set ...=null (HU313): a boolean added to
+#   values.yaml without the chart's guard fails here.
 #
 # Usage: scripts/render-checks.sh   (from the repo root, or anywhere)
 set -euo pipefail
@@ -46,6 +49,25 @@ expect_render() {
   fi
   if ! grep -Eq -- "${pattern}" <<<"${out}"; then
     ko "${name}" "no line matches /${pattern}/"
+    return
+  fi
+  ok "${name}"
+}
+
+# expect_render_without <name> <chart> <regex that must match> <regex that must not match> <helm args...>
+expect_render_without() {
+  local name=$1 chart=$2 pattern=$3 forbidden=$4
+  shift 4
+  if ! render "${chart}" "$@"; then
+    ko "${name}" "render failed"
+    return
+  fi
+  if ! grep -Eq -- "${pattern}" <<<"${out}"; then
+    ko "${name}" "no line matches /${pattern}/"
+    return
+  fi
+  if grep -Eq -- "${forbidden}" <<<"${out}"; then
+    ko "${name}" "a line matches /${forbidden}/"
     return
   fi
   ok "${name}"
@@ -99,6 +121,103 @@ expect_fail "agent: a capability from --set is refused" aegis-agent \
 expect_render "agent: the privileged mode still renders with --set" aegis-agent \
   '^ +privileged: true$' \
   --set agent.privileged=true
+
+echo "--- aegis-agent: booleans are true or false (HU313)"
+# Every key of the agent values.yaml whose default is a boolean, as a dotted
+# path, from the indent (2 spaces). A boolean inside a list has no path that
+# --set reaches, so it stops the script instead of being skipped.
+if ! bool_paths=$(awk '
+  /^[[:space:]]*(#|$)/ { next }
+  {
+    match($0, /^ */)
+    ind = RLENGTH
+    line = substr($0, ind + 1)
+    if (ind % 2) {
+      printf "values.yaml:%d: indent is not a multiple of 2\n", NR > "/dev/stderr"
+      bad = 1
+      exit
+    }
+    lvl = ind / 2
+    while (line ~ /^- /) {
+      key[lvl] = "[]"
+      line = substr(line, 3)
+      lvl++
+    }
+    if (!match(line, /^[A-Za-z0-9_.-]+:/)) next
+    k = substr(line, 1, RLENGTH - 1)
+    v = substr(line, RLENGTH + 1)
+    key[lvl] = k
+    sub(/[[:space:]]+#.*$/, "", v)
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+    if (tolower(v) !~ /^(true|false|yes|no|on|off)$/) next
+    path = ""
+    for (i = 0; i <= lvl; i++) {
+      if (key[i] == "[]") {
+        printf "values.yaml:%d: boolean %s inside a list: no path to check\n", NR, k > "/dev/stderr"
+        bad = 1
+        exit
+      }
+      path = path (i ? "." : "") key[i]
+    }
+    print path
+  }
+  END { exit bad }
+' charts/aegis-agent/values.yaml) || ! grep -qx 'agent\.privileged' <<<"${bool_paths}"; then
+  echo "FAIL  could not list the booleans of charts/aegis-agent/values.yaml"
+  exit 1
+fi
+for path in ${bool_paths}; do
+  re=${path//./\\.}
+  # runAsNonRoot is checked by the library, with its own message.
+  expect_fail "agent: --set-string ${path}=false is refused" aegis-agent \
+    "${re} must be (a boolean \(true or false\), got \"false\"|true or false, got false) \(string\)" "" \
+    --set-string "${path}=false"
+  case "${path}" in
+    # Left out means false (#76); null means true (library, HU293).
+    agent.collectors.logs.mountDockerContainers | podSecurityContext.runAsNonRoot) continue ;;
+  esac
+  expect_fail "agent: --set ${path}=null is refused" aegis-agent \
+    "${re} is missing or null: set it to true or false" "" \
+    --set "${path}=null"
+done
+for path in agent.privileged agent.collectors.logs.enabled workflows.allowScripts \
+  agent.collectors.kubernetes tolerateMasters; do
+  re=${path//./\\.}
+  for n in 0 1; do
+    expect_fail "agent: --set ${path}=${n} (int64) is refused" aegis-agent \
+      "${re} must be a boolean \(true or false\), got ${n} \(int64\)" "" \
+      --set "${path}=${n}"
+  done
+done
+expect_fail "agent: --set agent.privileged= (empty text) is refused" aegis-agent \
+  'agent\.privileged must be a boolean \(true or false\), got "" \(string\)' "" \
+  --set agent.privileged=
+cat >"${tmp}/privileged-quoted.yaml" <<'EOF'
+agent:
+  privileged: "false"
+EOF
+cat >"${tmp}/privileged-zero.yaml" <<'EOF'
+agent:
+  privileged: 0
+EOF
+expect_fail "agent: \"false\" quoted in a values file is refused" aegis-agent \
+  'agent\.privileged must be a boolean \(true or false\), got "false" \(string\)\. .*Use --set \(not --set-string\)' "" \
+  -f "${tmp}/privileged-quoted.yaml"
+expect_fail "agent: 0 in a values file (float64) is refused" aegis-agent \
+  'agent\.privileged must be a boolean \(true or false\), got 0 \(float64\)' "" \
+  -f "${tmp}/privileged-zero.yaml"
+expect_render_without "agent: mountDockerContainers left out keeps the Docker mount off" aegis-agent \
+  '^ +- name: varlogpods$' 'dockercontainers' \
+  --set agent.collectors.logs.enabled=true --set agent.collectors.logs.mountDockerContainers=null
+expect_fail "agent: networkPolicy=false is refused by the chart" aegis-agent \
+  'networkPolicy must be a map holding enabled, got false \(bool\)' "can't evaluate|nil pointer" \
+  --set networkPolicy=false
+expect_fail "agent: workflows=null is refused by the chart" aegis-agent \
+  'workflows is missing or null: it must be a map holding allowScripts' "can't evaluate|nil pointer" \
+  --set workflows=null
+expect_fail "agent: --set-string agent.collectors=x is refused by the chart" aegis-agent \
+  'agent\.collectors must be a map holding cpu, got "x" \(string\)' "can't evaluate|nil pointer" \
+  --set-string agent.collectors=x
 
 echo "--- aegis-ingestor: the shared helpers on a non-agent chart"
 expect_render "ingestor: defaults keep 65534" aegis-ingestor \
