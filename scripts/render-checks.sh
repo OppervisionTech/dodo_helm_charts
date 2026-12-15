@@ -124,43 +124,132 @@ expect_render "agent: the privileged mode still renders with --set" aegis-agent 
 
 echo "--- aegis-agent: booleans are true or false (HU313)"
 # list_bools FILE: every key of a values file whose value is a boolean, as
-# a dotted path.
+# a dotted path. It reads block-style YAML only and fails, with the file,
+# the line and the path, on anything it cannot read safely, so a boolean
+# never escapes the --set-string and null checks below. Its own cases come
+# first.
 cat >"${tmp}/list-bools.awk" <<'AWK'
-  /^[[:space:]]*(#|$)/ { next }
-  {
-    match($0, /^ */)
-    ind = RLENGTH
-    line = substr($0, ind + 1)
-    if (ind % 2) {
-      printf "values.yaml:%d: indent is not a multiple of 2\n", NR > "/dev/stderr"
-      bad = 1
-      exit
-    }
-    lvl = ind / 2
-    while (line ~ /^- /) {
-      key[lvl] = "[]"
-      line = substr(line, 3)
-      lvl++
-    }
-    if (!match(line, /^[A-Za-z0-9_.-]+:/)) next
-    k = substr(line, 1, RLENGTH - 1)
-    v = substr(line, RLENGTH + 1)
-    key[lvl] = k
-    sub(/[[:space:]]+#.*$/, "", v)
-    gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
-    if (tolower(v) !~ /^(true|false|yes|no|on|off)$/) next
-    path = ""
-    for (i = 0; i <= lvl; i++) {
-      if (key[i] == "[]") {
-        printf "values.yaml:%d: boolean %s inside a list: no path to check\n", NR, k > "/dev/stderr"
-        bad = 1
-        exit
-      }
-      path = path (i ? "." : "") key[i]
-    }
-    print path
+# Lists the boolean keys of a values file (block-style YAML) as dotted
+# paths, and fails loudly on what it cannot read safely: flow collections
+# with unquoted values, quoted keys, anchors, aliases and tags, booleans
+# inside lists, keys with a dot and indents that match no open level.
+# The stack keeps the indent of every open key, so any indent works.
+function fail(msg) {
+  printf "%s:%d: %s\n", FILENAME, FNR, msg > "/dev/stderr"
+  bad = 1
+  exit 1
+}
+function path_of(n,   i, p) {
+  p = ""
+  for (i = 1; i <= n; i++) {
+    if (key[i] == "[]") p = p "[]"
+    else p = p (p == "" ? "" : ".") key[i]
   }
-  END { exit bad }
+  return p
+}
+function is_bool(v) {
+  return tolower(v) ~ /^(true|false|yes|no|on|off|y|n)$/
+}
+function clean(v) {
+  sub(/^[[:space:]]+/, "", v)
+  if (v !~ /^["']/) sub(/(^|[[:space:]]+)#.*$/, "", v)
+  sub(/[[:space:]]+$/, "", v)
+  return v
+}
+function check_value(v, where,   w) {
+  if (v ~ /^[&*!]/) fail(where ": anchor, alias or tag: write a plain value")
+  if (v ~ /^[[{]/) {
+    w = v
+    gsub(/"[^"]*"/, "", w)
+    gsub(/'[^']*'/, "", w)
+    if (w ~ /[^][{}, ]/) fail(where ": flow collection with unquoted values: write it in block style")
+  }
+}
+function in_list(n,   i) {
+  for (i = 1; i <= n; i++) if (key[i] == "[]") return 1
+  return 0
+}
+BEGIN {
+  depth = 0
+  indent[0] = -1
+  opener[0] = 1
+  blockind = -1
+}
+{
+  raw = $0
+  if (blockind >= 0) {
+    if (raw ~ /^[[:space:]]*$/) next
+    match(raw, /^ */)
+    if (RLENGTH > blockind) next
+    blockind = -1
+  }
+  if (raw ~ /^[[:space:]]*(#|$)/) next
+  if (raw ~ /^ *\t/) fail("tab in the indent")
+  match(raw, /^ */)
+  ind = RLENGTH
+  line = substr(raw, ind + 1)
+  if (line ~ /^(---|\.\.\.)/ || line ~ /^\?( |$)/) fail("document markers and complex keys are not supported")
+  dash = (line ~ /^-( |$)/)
+  popped = 0
+  sib = 0
+  if (dash) {
+    while (depth > 0 && indent[depth] > ind) { depth--; popped = 1 }
+    if (depth > 0 && indent[depth] == ind) {
+      if (key[depth] == "[]") { depth--; sib = 1 }
+      else if (!opener[depth]) fail(path_of(depth) ": a list item under a key that has a value")
+    } else if (popped) fail(path_of(depth) ": indent matches no open level")
+  } else {
+    while (depth > 0 && indent[depth] >= ind) {
+      if (indent[depth] == ind) sib = 1
+      depth--
+      popped = 1
+    }
+    if (popped && !sib) fail(path_of(depth) ": indent matches no open level")
+  }
+  if (!sib && !opener[depth]) fail(path_of(depth) ": indented under a key that has a value")
+  while (line ~ /^-( |$)/) {
+    depth++
+    indent[depth] = ind
+    key[depth] = "[]"
+    opener[depth] = 1
+    line = substr(line, 2)
+    match(line, /^ */)
+    ind = ind + 1 + RLENGTH
+    line = substr(line, RLENGTH + 1)
+  }
+  if (line == "") next
+  if (line ~ /^("[^"]*"|'[^']*')[[:space:]]*:/ || (!dash && line ~ /^["']/)) {
+    fail(path_of(depth) ": quoted key " line ": write the key without quotes")
+  }
+  if (!match(line, /^[^:#[:space:]][^:#]*:([[:space:]]|$)/)) {
+    if (!dash) fail(path_of(depth) ": a line that is not a key: " line)
+    v = clean(line)
+    check_value(v, path_of(depth))
+    if (is_bool(v)) fail(path_of(depth) ": boolean inside a list: no path for --set to reach")
+    next
+  }
+  k = substr(line, 1, RLENGTH)
+  v = clean(substr(line, RLENGTH + 1))
+  sub(/[[:space:]]$/, "", k)
+  sub(/[[:space:]]*:$/, "", k)
+  depth++
+  indent[depth] = ind
+  key[depth] = k
+  opener[depth] = (v == "")
+  where = path_of(depth)
+  if (v ~ /^[|>]/) {
+    blockind = ind
+    next
+  }
+  check_value(v, where)
+  if (!is_bool(v)) next
+  if (in_list(depth)) fail(where ": boolean inside a list: no path for --set to reach")
+  for (i = 1; i <= depth; i++) if (key[i] ~ /[.\/]/) fail(where ": key with a dot or a slash: no path for --set to reach")
+  print where
+}
+END {
+  if (bad) exit 1
+}
 AWK
 list_bools() {
   awk -f "${tmp}/list-bools.awk" "$1"
@@ -235,8 +324,11 @@ parser_lists "parser: y, n, yes, no, on and off are booleans" \
 parser_lists "parser: quoted, empty and block values are not booleans" \
   $'a:\n  ns: ["x", \'y\']\n  e: []\n  m: {}\n  s: |\n    x: true\n  t: "true"\n  b: false # off\n' \
   'a.b'
+parser_lists "parser: a quoted list item is text, not a key" \
+  $'a:\n  - "x: y"\n  - \'z\'\nb: false\n' \
+  'b'
 parser_lists "parser: list items at the parent indent" \
-  $'a:\n- x\n- y\nb: true\n' \
+  $'a:\n- p\n- q\nb: true\n' \
   'b'
 
 # Every key of the agent values.yaml whose default is a boolean.
