@@ -1,3 +1,4 @@
+{{- include "aegis-agent.booleanGuards" . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:

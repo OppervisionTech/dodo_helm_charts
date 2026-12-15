@@ -1,7 +1,5 @@
+{{- include "aegis-agent.booleanGuards" . -}}
 {{- $logs := .Values.agent.collectors.logs -}}
-{{- if and (hasKey $logs "mountDockerContainers") (not (kindIs "bool" $logs.mountDockerContainers)) -}}
-{{- fail "agent.collectors.logs.mountDockerContainers must be a boolean" -}}
-{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
