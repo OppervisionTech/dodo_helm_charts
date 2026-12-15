@@ -1,0 +1,72 @@
+suite: Pod log mounts by runtime
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  - it: collects CRI logs without requiring a Docker directory
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.hostPath.path == "/var/lib/docker/containers")]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "dockercontainers")]
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: varlogpods
+            hostPath:
+              path: /var/log/pods
+              type: Directory
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: varlogpods
+            mountPath: /var/log/pods
+            readOnly: true
+
+  - it: follows Docker log symlinks through both read-only mounts
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+      agent.collectors.logs.mountDockerContainers: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: dockercontainers
+            hostPath:
+              path: /var/lib/docker/containers
+              type: Directory
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: dockercontainers
+            mountPath: /var/lib/docker/containers
+            readOnly: true
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: varlogpods
+            mountPath: /var/log/pods
+            readOnly: true
+
+  - it: mounts neither runtime directory when collection is disabled
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.mountDockerContainers: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "dockercontainers" || @.name == "varlogpods")]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "dockercontainers" || @.name == "varlogpods")]
+
+  - it: rejects a string instead of silently enabling a host mount
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+      agent.collectors.logs.mountDockerContainers: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: agent.collectors.logs.mountDockerContainers must be a boolean

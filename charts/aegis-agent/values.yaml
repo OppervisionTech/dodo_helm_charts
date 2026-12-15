@@ -119,6 +119,9 @@ agent:
     kubernetes: true
     logs:
       enabled: false
+      # Docker nodes only (including upgrades from 0.4.x): pod log symlinks
+      # can point into /var/lib/docker/containers. Leave off for containerd.
+      mountDockerContainers: false
       paths: "/host/var/log/containers/*.log"
       maxLinesPerSec: 5000
   # In-cluster default. Customer installs (get.sh --mode k8s) set the public
