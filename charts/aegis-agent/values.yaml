@@ -130,10 +130,11 @@ agent:
       mountDockerContainers: false
       paths: "/host/var/log/containers/*.log"
       maxLinesPerSec: 5000
-  # In-cluster default. Customer installs (get.sh --mode k8s) set the public
-  # endpoint (grpc.stg.dodo.oppervision.com.br:443) together with
-  # apiKey.secretName; the configmap refuses a public endpoint without TLS.
-  ingestorEndpoint: "aegis-ingestor:50051"
+  # host:port of the ingestor, no scheme. The default is the public endpoint
+  # get.sh --mode k8s installs (the staging one until production exists),
+  # always over TLS: see tls and apiKey below. An in-cluster ingestor needs
+  # its own endpoint here and TLS too.
+  ingestorEndpoint: "grpc.stg.dodo.oppervision.com.br:443"
   bufferPath: /var/lib/aegis-agent/buffer
   bufferMaxSize: 512Mi
   logging:
@@ -150,15 +151,20 @@ agent:
 
 # Static/pre-provisioned mTLS secret (ca.crt, tls.crt, tls.key). Optional.
 # If set, takes precedence over self-enrollment below and is required for
-# air-gapped clusters with no route to the enrollment endpoint.
+# air-gapped clusters with no route to the enrollment endpoint. Server
+# verification is always on; there is no value to turn TLS off.
 tls:
   secretName: ""
 
 # API key for mTLS certificate auto-enrollment (POST enrollment.endpoint).
 # Store as a pre-created K8s Secret (external-secrets/sealed-secrets) —
 # never inline the key here. Used only when tls.secretName is empty.
+# The default is the Secret get.sh creates: create it before helm install
+#   kubectl -n <namespace> create secret generic aegis-agent-credentials \
+#     --from-literal=api-key=<key>
+# or the pod waits in CreateContainerConfigError, with nothing sent.
 apiKey:
-  secretName: ""
+  secretName: "aegis-agent-credentials"
   secretKey: "api-key"
 
 # Private CA for the enrollment endpoint (installs behind an internal CA).
@@ -185,16 +191,21 @@ workflows:
   allowHttp: false
   httpAllow: []
 
-# Self-enrollment endpoint (POST /v1/enroll). Active only when
-# tls.secretName is empty and apiKey.secretName is set — this is the new
-# default install path; see tls.secretName above for the static fallback.
+# Self-enrollment endpoint (POST /v1/enroll), https:// only: the agent sends
+# the API key there. Active only when tls.secretName is empty and
+# apiKey.secretName is set (the default); see tls.secretName above for the
+# static fallback. Pairs with agent.ingestorEndpoint: change both together.
 enrollment:
   endpoint: "https://api.stg.dodo.oppervision.com.br/v1/enroll"
 
 # Coexistence:
 #   tls.secretName set              -> static secret, no enrollment (unchanged legacy behavior)
-#   tls.secretName empty, apiKey set -> self-enrollment (new default)
-#   both empty                      -> TLS disabled
+#   tls.secretName empty, apiKey set -> self-enrollment (the default)
+#   both empty                      -> the render fails, unless agent.ingestorEndpoint
+#                                      is loopback (localhost, 127.x.x.x or [::1]):
+#                                      plaintext inside the pod only, for local tests
+#                                      without a backend. The agent (0.3.0 or newer)
+#                                      refuses plaintext anywhere else.
 
 # Host identity. With the node's /etc/machine-id mounted, the agent keeps one
 # host id per node across pod restarts and reinstalls. Turn off only on nodes
