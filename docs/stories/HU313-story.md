@@ -383,6 +383,83 @@ A M7 só derruba o caso do AC6: os casos de texto continuam falhando porque o `d
 
 ---
 
+## Correções do review adversarial (2026-12-15)
+
+Dois revisores independentes. Não acharam bypass nos 20 booleanos, os renders válidos ficaram iguais aos de `main`, e o merge de teste com a HU314 só conflitou em `Chart.yaml` e `scripts/render-checks.sh`. Continua sem `values.schema.json` (Q2). Cada correção teve RED antes do GREEN.
+
+### O que mudou
+1. **Rede do SAC6 mais larga** (`scripts/render-checks.sh`):
+   - **Parser estrito** (`list_bools`, awk em heredoc): pilha de recuos no lugar de `ind/2` (`d:` + `    deep: true` vira `d.deep`), recuo que não bate com nenhum nível aberto falha, e falha alto, com arquivo, linha e caminho, em mapa ou lista em fluxo com valor sem aspas, chave entre aspas, âncora, alias, tag, booleano dentro de lista e chave booleana com ponto ou barra. `y`, `n`, `yes`, `no`, `on` e `off` contam como booleano (medido: o Helm lê `privileged: y` num arquivo como `true`). 16 auto-testes em fixtures.
+   - **Checagem a partir dos templates** (`cond_paths`): os caminhos `.Values` lidos em `if`, `with`, `and`, `or`, `not`, `ternary` e `default` dos templates do agent e dos helpers da `_library` que eles incluem (direto ou por outro define), seguindo `$var := .Values.x`. Cada um precisa estar na lista da guarda ou em `NON_BOOLEANS` (50 valores de texto, número, lista ou mapa, no próprio script). Entrada de `NON_BOOLEANS` que nenhum template lê, ou que é booleana no `values.yaml`, também falha.
+   - Comentários do script e do helper dizem o que cada lado cobre.
+2. **Upgrade que mantém os values.** As mensagens da guarda e o README dão o comando completo, `helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set <caminho>=<true or false>` (Helm 3.14+), avisam que sem reuse o Helm descarta os values da release (o agent para de enviar dados com o `--wait` verde) e, no nulo, que apagar a linha não basta.
+3. **`runAsNonRoot` sem vazar o valor.** Lista `$nullable` na guarda, com `podSecurityContext.runAsNonRoot`: ausente ou nulo passa (a library faz `true`; a fixture 0.3.8 segue com a mensagem da HU293), e qualquer outro valor falha na guarda, antes da library, sem mostrar mapa nem mais de 32 caracteres de texto. Pai ausente ou que não é mapa fica com a library, que só mostra o tipo. A `_library` não muda (AC9). A mensagem começa com "must be true or false, or left out", para o caso da HU293 (`podSecurityContext\.runAsNonRoot must be true or false`) continuar passando sem mexer na suíte dela.
+4. **Documentação das exceções** (README e topo do `values.yaml`): `mountDockerContainers` ausente ou nulo é `false`, `runAsNonRoot` ausente ou nulo é `true`, e `yes`/`no`/`on`/`off`/`y`/`n` sem aspas são booleanos para o YAML. A mensagem de chave ausente diz "Helm 3.14+".
+5. **Corte por caractere.** `shownValue` usa `regexFind "(?s)^.{0,32}"` no lugar de `trunc 32`, que cortava por byte e deixava `\xc3` na mensagem.
+
+### Commits
+- `a2461ab` test(HU313): mensagem com o upgrade que mantém os values (RED)
+- `76e1627` fix(HU313): mensagem da guarda com o upgrade que mantém os values
+- `978e5bd` test(HU313): runAsNonRoot só nulo ou booleano, sem vazar o valor (RED)
+- `71aac03` fix(HU313): runAsNonRoot na guarda, nulo ou booleano
+- `4b06be7` test(HU313): corte do texto por caractere (RED)
+- `fcb37fb` fix(HU313): mensagem corta o texto por caractere
+- `d7eb90f` test(HU313): auto-testes do parser de booleanos do values.yaml (RED)
+- `d4063b9` fix(HU313): parser estrito dos booleanos do values.yaml
+- `bd04387` test(HU313): booleanos lidos nos templates entram na guarda (RED)
+- `e6e5d1a` fix(HU313): booleanos lidos nos templates entram na guarda
+- `659116e` docs(HU313): nota de upgrade que mantém os values e as exceções
+- `5981f32` test(HU313): padrão da mensagem completa em bloco dobrado
+- `adefcb8` fix(HU313): NON_BOOLEANS não aceita booleano, e o FAIL do parser mostra a linha
+- O commit desta seção.
+
+### Testes
+- `helm unittest charts/aegis-agent`: **11 suítes, 210 casos, todos passam** (eram 207: mais 2 casos do `runAsNonRoot` e 1 do corte por caractere; o caso da mensagem completa ficou mais estrito).
+- `scripts/render-checks.sh` com o `/bin/bash` 3.2: **96 checagens, todas passam** (eram 72). As novas: 16 auto-testes do parser e do extrator, a checagem dos caminhos dos templates, a mensagem de upgrade no nulo e no pai ausente, o `runAsNonRoot` (nulo vale `true`, mapa sem vazar, texto cortado em 32) e o corte por caractere.
+- Cada RED falhou pelo motivo certo antes do GREEN: mensagem antiga (1 caso e 2 checagens), vazamento pela library (2 casos e 4 checagens), `\xc3` do corte por byte (1 caso e 1 checagem), parser antigo (13 auto-testes) e o esqueleto do `cond_paths` (1 auto-teste).
+- Imagem local `ubuntu:24.04` (bash 5.2.21, mawk 1.3.4), sem rede e com `helm` stub: os 16 auto-testes passam, nenhum FAIL na checagem dos templates, e a lista do `values.yaml` é igual à do macOS (21 caminhos).
+- `shellcheck scripts/render-checks.sh`: limpo. `yamllint`: sai com 0, os mesmos 3 warnings antigos. `make lint-all`: 26 charts, 0 falhas. `helm template` com dev, qa e prod: todos menos o `aegis-falco` (dependência externa, igual em `main`).
+- Comparação do render com `main` (mesmo método do AC1 e do AC2): **89 casos, 89 iguais**.
+- `helm package`: sem `tests/`.
+
+### Mutações
+Sem commit, cada uma restaurada; todas derrubam pelo menos um teste.
+
+| # | Mutação | unittest | script |
+|---|---------|----------|--------|
+| R1 | `hostNetwork: {enabled: false}` no `values.yaml` | passa | falha (linha e caminho) |
+| R2 | `"hostPID": false` | passa | falha (chave entre aspas) |
+| R3 | `hostIPC: &off false` | passa | falha (âncora) |
+| R4 | `debug: !!bool false` | passa | falha (tag) |
+| R5 | padrão `n` | passa | 2 falham (`--set-string` e nulo) |
+| R6 | padrão `y` | passa | 2 falham |
+| R7 | lista `- true` | passa | falha (booleano dentro de lista) |
+| R8 | `debugOpts:` + recuo de 4 | passa | 2 falham (`agent.debugOpts.verbose`) |
+| R9 | `if .Values.agent.hostNetwork` novo, padrão só comentado | passa | 1 falha (checagem dos templates) |
+| N1 | tirar o `runAsNonRoot` de `$nullable` | 12 falham, 4 com erro | 2 falham |
+| N2 | tirar o `runAsNonRoot` da lista da guarda | 2 falham | 3 falham |
+| N3 | voltar ao `trunc 32` | 1 falha | 1 falha |
+| N4 | mensagem sem `--reset-then-reuse-values` | 1 falha | 2 falham |
+| N5 | `shownValue` mostra o mapa | 3 falham | 1 falha |
+| N6 | tirar `tls.secretName` de `NON_BOOLEANS` | passa | 1 falha |
+| N7 | entrada velha em `NON_BOOLEANS` | passa | 1 falha |
+| N8 | `tolerateMasters` em `NON_BOOLEANS` | passa | 1 falha (depois do `adefcb8`; antes passava) |
+| M1 a M9 | as da implementação, refeitas no código novo | M1 10, M2 7, M3 20, M4 7, M7 1, M8 1, M9 3 falham | M1 9, M2 5, M3 12, M4 1, M5 1, M6 2, M9 2 falham |
+
+A N8 passou na primeira rodada: o laço olhava a lista da guarda antes de `NON_BOOLEANS`, então uma entrada booleana nas duas não falhava, ao contrário do que dizia o commit `e6e5d1a`. O `adefcb8` corrige isso, e a N8 passou a falhar. M7 e M8 continuam só no helm-unittest, como antes.
+
+### Desvios e observações
+- A fixture "list items at the parent indent" do commit RED do parser usava `- y`, que é booleano em YAML; trocada por `- p` no GREEN. O auto-teste "item de lista entre aspas é texto" entrou no GREEN do parser, depois de falhar com o primeiro parser estrito.
+- O parser estrito recusa YAML que três outros charts usam (`drop: [ALL]` no aegis-kong, `publicPorts` em fluxo no aegis-synthetics-browser, booleano em item de lista no aegis-portal-bff). O script só lê o `values.yaml` do aegis-agent, então isso não muda nada aqui; vale saber se o card da `_library` (YGXRnxVS) for usar o mesmo parser.
+- `cond_paths` lê ações de uma linha só e tira o texto entre aspas antes de procurar as palavras-chave. Condições em ações de várias linhas não entram: hoje não há nenhuma com `.Values` nos templates do agent.
+- Bash: a máquina só tem o bash 3.2 do macOS (sem bash do Homebrew, e o brief não deixa instalar). O script rodou inteiro com ele. A parte que não depende do Helm (16 auto-testes, a lista do `values.yaml` e a checagem dos templates) rodou também na imagem local `ubuntu:24.04` (bash 5.2.21 e mawk 1.3.4, como o runner do CI), com um `helm` stub e sem rede: mesmos resultados e a mesma lista de 21 caminhos.
+
+### Fora desta HU
+- O filtro `changes` do `helm-ci.yml` não olha `scripts/**`: um PR que só muda o `render-checks.sh` não roda o job `unittest`. Vai para o card de CI zhoP6cXS.
+- O `release.yml` do `dodo_agent` reescreve o `version` do `Chart.yaml` com a versão do agent. Card próprio, que a sessão principal abre.
+
+---
+
 ## Perguntas para o Gate 2 (decididas em 2026-12-15, com as recomendações)
 
 - **Q1. Escopo: os 20 booleanos, e não só os de segurança** (D5). **Decidido: os 20.** O custo por value é uma linha, e o teste de sincronia (SAC6) só funciona com a regra valendo para todos. Alternativa rejeitada: só B1 a B13.
@@ -403,4 +480,5 @@ A M7 só derruba o caso do AC6: os casos de texto continuam falhando porque o `d
 - **#76 (`86c888e`, 0.5.0, 2026-12-15, card DWBcZdQK):** guarda de `mountDockerContainers` no topo do `daemonset.yaml`, com ausente = desligado. Esta HU segue o padrão e põe a guarda no helper (D6).
 - **Gate 1 (2026-12-15):** track Security-Critical aprovado. A análise achou o `workflows.allowScripts` e apontou `networkPolicy.enabled` e `identity.mountHostMachineId`. A medição desta story acrescentou `collectors.kubernetes`, `serviceAccount.create`, `allowHttp`, `allowDNS`, `tolerateMasters` e o nulo em `readOnlyRootFilesystem` e `networkPolicy.enabled`.
 - **Gate 2 (2026-12-15):** story aprovada com as recomendações: Q1 os 20 booleanos; Q2 só o helper, sem `values.schema.json`; Q3 o texto `"true"` também falha, com nota de upgrade e chart 0.6.0; Q4 helm-unittest 0.6.2 local (instalado pelo dev); Q5 card próprio para a `_library` (YGXRnxVS), fora desta HU. Antes da implementação, `gh/main` conferido: continua em `86c888e`, sem rebase.
+- **Review adversarial (2026-12-15):** correções na seção "Correções do review adversarial" (rede do SAC6, upgrade que mantém os values, `runAsNonRoot` sem vazar o valor, exceções documentadas, corte por caractere).
 - **Próximas:** OYJl7sUU (montar `/var/log` só com coletor que precise) usa o helper desta HU. HU314 sai em sequência.
