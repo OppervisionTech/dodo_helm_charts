@@ -1,0 +1,12 @@
+# The upstream values of chart 0.5.0, unchanged up to 0.6.0, which `helm
+# upgrade --reuse-values` brings back: the in-cluster endpoint with both
+# Secrets empty, which rendered with TLS off (HU314).
+agent:
+  ingestorEndpoint: "aegis-ingestor:50051"
+tls:
+  secretName: ""
+apiKey:
+  secretName: ""
+  secretKey: "api-key"
+enrollment:
+  endpoint: "https://api.stg.dodo.oppervision.com.br/v1/enroll"

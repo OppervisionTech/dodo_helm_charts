@@ -16,6 +16,8 @@
 #     library helpers they include, must be in the guard list or in
 #     NON_BOOLEANS (here). A boolean read by a template and missing from both,
 #     even with no default in values.yaml, fails here.
+# - The upstream TLS mode of the agent (HU314): nulls and int64/bool from
+#   --set, and the SAC1 matrix of endpoints against Secret combinations.
 #
 # Usage: scripts/render-checks.sh   (from the repo root, or anywhere)
 set -euo pipefail
@@ -625,6 +627,130 @@ expect_fail "agent: workflows=null is refused by the chart" aegis-agent \
 expect_fail "agent: --set-string agent.collectors=x is refused by the chart" aegis-agent \
   'agent\.collectors must be a map holding cpu, got "x" \(string\)' "can't evaluate|nil pointer" \
   --set-string agent.collectors=x
+echo "--- aegis-agent: upstream TLS, nulls and types from --set (HU314)"
+NEEDS_TLS='needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\..*from chart 0\.6\.0 or older.*--reset-then-reuse-values'
+HTTPS='enrollment\.endpoint must be an https:// URL'
+expect_fail "agent: null Secrets are empty, so the default endpoint needs TLS" aegis-agent \
+  "agent\\.ingestorEndpoint \"grpc\\.stg\\.dodo\\.oppervision\\.com\\.br:443\" ${NEEDS_TLS}" "" \
+  --set tls.secretName=null --set apiKey.secretName=null
+expect_fail "agent: a null endpoint is refused by name" aegis-agent \
+  'agent\.ingestorEndpoint must be a string \(host:port\), got null' "" \
+  --set agent.ingestorEndpoint=null
+expect_fail "agent: a bool tls.secretName from --set is refused by name" aegis-agent \
+  'tls\.secretName must be a string \(a Secret name\) or empty, got bool' "" \
+  --set tls.secretName=true
+expect_fail "agent: an int64 apiKey.secretName from --set is refused by name" aegis-agent \
+  'apiKey\.secretName must be a string \(a Secret name\) or empty, got int64' "" \
+  --set apiKey.secretName=5
+expect_fail "agent: an int64 endpoint from --set is refused by name" aegis-agent \
+  'agent\.ingestorEndpoint must be a string \(host:port\), got int64' "" \
+  --set agent.ingestorEndpoint=50051
+expect_fail "agent: a null enrollment endpoint is refused in self-enrollment" aegis-agent \
+  "${HTTPS}" "" \
+  --set enrollment.endpoint=null
+# SAC5: messages name values, never print a Secret name or a URL's userinfo.
+expect_fail "agent: a list Secret name is not printed" aegis-agent \
+  'tls\.secretName must be a string \(a Secret name\) or empty, got slice' 's3cr3t' \
+  --set 'tls.secretName={s3cr3t}'
+expect_fail "agent: an http enrollment endpoint is not printed" aegis-agent \
+  "${HTTPS}" 's3cr3t' \
+  --set 'enrollment.endpoint=http://user:s3cr3t@enroll.example.com/v1/enroll'
+
+# AC6 and SAC1: every endpoint against every Secret combination (nulls and
+# empty strings as --set gives them). Each render must fail with the TLS
+# message, or render TLS with verify_server, or be plaintext on one of the
+# loopback endpoints; ConfigMap and DaemonSet must agree on the mode.
+LOOPBACK=("localhost:50051" "127.0.0.1:50051" "127.5.6.7:50051" "[::1]:50051" "::1:50051")
+ENDPOINTS=(
+  "${LOOPBACK[@]}"
+  "aegis-ingestor:50051" "aegis-ingestor.dodo.svc:50051"
+  "aegis-ingestor.dodo.svc.cluster.local:50051" "10.0.0.5:50051"
+  "grpc.example.com:443" "0.0.0.0:50051" "[::]:50051"
+  "127.0.0.1.example.com:50051" "localhost.example.com:50051" "localhost.:50051"
+  "LOCALHOST:50051" "127.256.0.1:50051" "[0:0:0:0:0:0:0:1]:50051"
+  "[localhost]:50051" "[127.0.0.1]:50051" "127.0.0.01:50051" "127.1:50051"
+)
+# name|mode it must give (none: no TLS material)|--set arguments
+COMBOS=(
+  "defaults|enroll|"
+  "both empty|none|tls.secretName=,apiKey.secretName="
+  "both null|none|tls.secretName=null,apiKey.secretName=null"
+  "null tls, empty apiKey|none|tls.secretName=null,apiKey.secretName="
+  "empty tls, null apiKey|none|tls.secretName=,apiKey.secretName=null"
+  "only tls|static|tls.secretName=agent-tls,apiKey.secretName=null"
+  "only apiKey|enroll|tls.secretName=null,apiKey.secretName=agent-api-key"
+  "both|static|tls.secretName=agent-tls,apiKey.secretName=agent-api-key"
+)
+
+is_loopback() {
+  local e
+  for e in "${LOOPBACK[@]}"; do
+    [ "$1" = "${e}" ] && return 0
+  done
+  return 1
+}
+
+# upstream_check <endpoint> <combo>
+upstream_check() {
+  local ep=$1 name mode sets want got
+  IFS='|' read -r name mode sets <<<"$2"
+  local args=(--set-string "agent.ingestorEndpoint=${ep}")
+  if [ -n "${sets}" ]; then
+    local s x
+    IFS=',' read -r -a s <<<"${sets}"
+    for x in "${s[@]}"; do args+=(--set "${x}"); done
+  fi
+  local label="agent: ${ep} with ${name}"
+  want=${mode}
+  if [ "${mode}" = none ]; then
+    if is_loopback "${ep}"; then want=loopback; else want=fail; fi
+  fi
+  if ! render aegis-agent "${args[@]}"; then
+    if [ "${want}" != fail ]; then
+      ko "${label}" "render failed, expected ${want}"
+    elif ! grep -Eq -- "${NEEDS_TLS}" <<<"${out}"; then
+      ko "${label}" "error does not match the TLS message"
+    else
+      ok "${label}: fails"
+    fi
+    return
+  fi
+  local tls enabled verify ca mount key
+  tls=$(grep -A5 -E '^    tls:$' <<<"${out}")
+  enabled=$(sed -n 's/^      enabled: //p' <<<"${tls}")
+  verify=$(sed -n 's/^      verify_server: //p' <<<"${tls}")
+  ca=$(sed -n 's/^      ca_cert_path: //p' <<<"${tls}")
+  mount=no
+  grep -Eq '^ +mountPath: /etc/aegis/tls$' <<<"${out}" && mount=yes
+  key=no
+  grep -Eq '^ +- name: DODO_API_KEY$' <<<"${out}" && key=yes
+  # SAC1 and SAC2, whatever the expected mode.
+  if [ "${verify}" != true ]; then
+    ko "${label}" "verify_server is '${verify}'"
+    return
+  fi
+  if [ "${enabled}" != true ] && ! is_loopback "${ep}"; then
+    ko "${label}" "plaintext outside loopback"
+    return
+  fi
+  case "${enabled}|${ca}|${mount}|${key}" in
+    'true|"/etc/aegis/tls/ca.crt"|yes|no') got=static ;;
+    'true|"/var/lib/aegis-agent/certs/ca.pem"|no|yes') got=enroll ;;
+    'false|""|no|no') got=loopback ;;
+    *) got="mismatch (enabled=${enabled} ca=${ca} tls mount=${mount} api key=${key})" ;;
+  esac
+  if [ "${got}" != "${want}" ]; then
+    ko "${label}" "rendered ${got}, expected ${want}"
+    return
+  fi
+  ok "${label}: ${got}"
+}
+
+for ep in "${ENDPOINTS[@]}"; do
+  for combo in "${COMBOS[@]}"; do
+    upstream_check "${ep}" "${combo}"
+  done
+done
 
 echo "--- aegis-ingestor: the shared helpers on a non-agent chart"
 expect_render "ingestor: defaults keep 65534" aegis-ingestor \

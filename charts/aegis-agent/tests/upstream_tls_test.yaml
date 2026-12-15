@@ -1,0 +1,635 @@
+# HU314: the agent (0.3.0 or newer) refuses a plaintext upstream outside
+# loopback. The chart renders TLS by default (self-enrollment with the
+# Secret get.sh creates), keeps plaintext for loopback only, and fails the
+# render for everything else. Nulls and values from --set (int64, bool) are
+# in scripts/render-checks.sh, which also runs the SAC1 matrix.
+# daemonset.yaml includes configmap.yaml (checksum/config), so a failure of
+# the ConfigMap is reported on the DaemonSet: failedTemplate cases use it.
+suite: aegis-agent upstream TLS (HU314)
+templates:
+  - templates/configmap.yaml
+  - templates/daemonset.yaml
+tests:
+  # AC1
+  - it: renders TLS with self-enrollment and the public endpoint by default
+    asserts:
+      - matchRegex: &defaultAddress
+          path: data["agent.yaml"]
+          pattern: '(?m)^  address: "grpc\.stg\.dodo\.oppervision\.com\.br:443"$'
+        template: templates/configmap.yaml
+      - matchRegex: &enrollTls
+          path: data["agent.yaml"]
+          pattern: '(?m)^tls:\n  enabled: true\n  ca_cert_path: "/var/lib/aegis-agent/certs/ca\.pem"\n  client_cert_path: "/var/lib/aegis-agent/certs/agent\.pem"\n  client_key_path: "/var/lib/aegis-agent/certs/agent-key\.pem"\n  verify_server: true$'
+        template: templates/configmap.yaml
+      - matchRegex: &defaultEnrollment
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://api\.stg\.dodo\.oppervision\.com\.br/v1/enroll"$'
+        template: templates/configmap.yaml
+      # The exact element: secretKeyRef without optional.
+      - contains: &apiKeyEnv
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DODO_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: aegis-agent-credentials
+                key: api-key
+        template: templates/daemonset.yaml
+      - notExists: &noTlsVolume
+          path: spec.template.spec.volumes[?(@.name == "tls")]
+        template: templates/daemonset.yaml
+
+  # AC2: the flags get.sh --mode k8s passes (placeholders for the hosts).
+  - it: renders self-enrollment with the get.sh flags
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      apiKey.secretName: aegis-agent-credentials
+      apiKey.secretKey: api-key
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  address: "ingest\.example\.com:443"$'
+        template: templates/configmap.yaml
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://enroll\.example\.com/v1/enroll"$'
+        template: templates/configmap.yaml
+      - contains: *apiKeyEnv
+        template: templates/daemonset.yaml
+
+  - it: renders the static TLS secret with the get.sh flags and DODO_TLS_SECRET
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      apiKey.secretName: aegis-agent-credentials
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+      tls.secretName: agent-tls
+    asserts: &staticAsserts
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^tls:\n  enabled: true\n  ca_cert_path: "/etc/aegis/tls/ca\.crt"\n  client_cert_path: "/etc/aegis/tls/tls\.crt"\n  client_key_path: "/etc/aegis/tls/tls\.key"\n  verify_server: true$'
+        template: templates/configmap.yaml
+      - matchRegex: &noEnrollment
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: ""$'
+        template: templates/configmap.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tls
+            secret:
+              secretName: agent-tls
+        template: templates/daemonset.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: tls
+            mountPath: /etc/aegis/tls
+            readOnly: true
+        template: templates/daemonset.yaml
+      - notContains: &noApiKeyEnv
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DODO_API_KEY
+          any: true
+        template: templates/daemonset.yaml
+
+  # AC6 (strings): the static secret wins over the default API key Secret,
+  # in the ConfigMap and in the DaemonSet alike.
+  - it: uses the static TLS secret over the default API key Secret
+    set:
+      tls.secretName: agent-tls
+    asserts: *staticAsserts
+
+  # AC3: no TLS material outside loopback
+  - it: refuses aegis-ingestor:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'aegis-ingestor:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis\-ingestor:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses aegis-ingestor.dodo.svc:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'aegis-ingestor.dodo.svc:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis\-ingestor\.dodo\.svc:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses aegis-ingestor.dodo.svc.cluster.local:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'aegis-ingestor.dodo.svc.cluster.local:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis\-ingestor\.dodo\.svc\.cluster\.local:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses 10.0.0.5:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '10.0.0.5:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "10\.0\.0\.5:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses grpc.example.com:443 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:443'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:443" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses 0.0.0.0:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '0.0.0.0:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "0\.0\.0\.0:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses [::]:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '[::]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\[::\]:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  # AC4, SAC2, SAC4: plaintext on loopback only, inside the pod
+  - it: renders plaintext for localhost:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: 'localhost:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: &loopbackAsserts
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^tls:\n  enabled: false\n  ca_cert_path: ""\n  client_cert_path: ""\n  client_key_path: ""\n  verify_server: true$'
+        template: templates/configmap.yaml
+      - matchRegex: *noEnrollment
+        template: templates/configmap.yaml
+      - notContains: *noApiKeyEnv
+        template: templates/daemonset.yaml
+      - notExists: *noTlsVolume
+        template: templates/daemonset.yaml
+      - notExists:
+          path: spec.template.spec.hostNetwork
+        template: templates/daemonset.yaml
+
+  - it: renders plaintext for 127.0.0.1:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: '127.0.0.1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: *loopbackAsserts
+
+  - it: renders plaintext for 127.5.6.7:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: '127.5.6.7:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: *loopbackAsserts
+
+  - it: renders plaintext for [::1]:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: '[::1]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: *loopbackAsserts
+
+  - it: renders plaintext for ::1:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: '::1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: *loopbackAsserts
+
+  # A loopback endpoint with a Secret still gets TLS.
+  - it: keeps TLS on a loopback endpoint with the API key Secret
+    set:
+      agent.ingestorEndpoint: localhost:50051
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - contains: *apiKeyEnv
+        template: templates/daemonset.yaml
+
+  # AC5: helm upgrade --reuse-values from a release with the old defaults
+  - it: refuses the upstream values of chart 0.5.0 with a pointer to --reset-then-reuse-values
+    template: templates/daemonset.yaml
+    values:
+      - values/chart-0.5.0-defaults.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis-ingestor:50051" needs TLS: .*from chart 0\.6\.0 or older .*use --reset-then-reuse-values'
+
+
+  # AC6: values that are not text
+  - it: refuses a bool tls.secretName
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName must be a string.*got bool'
+
+  - it: refuses a float64 tls.secretName
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName must be a string.*got float64'
+
+  - it: refuses a map tls.secretName
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: {a: b}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName must be a string.*got map'
+
+  - it: refuses a bool apiKey.secretName
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: false
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName must be a string.*got bool'
+
+  - it: refuses a slice apiKey.secretName
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: [agent-api-key]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName must be a string.*got slice'
+
+  - it: refuses a bool agent.ingestorEndpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint must be a string.*got bool'
+
+  - it: refuses a float64 agent.ingestorEndpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 50051
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint must be a string.*got float64'
+
+  - it: refuses a slice agent.ingestorEndpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: [localhost:50051]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint must be a string.*got slice'
+
+  # AC7: host:port, no scheme, port 1-65535
+  - it: refuses an empty endpoint as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ''
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "" must be host:port'
+
+  - it: refuses https://grpc.example.com:443 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'https://grpc.example.com:443'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "https://grpc\.example\.com:443" must be host:port'
+
+  - it: refuses grpc.example.com as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com" must be host:port'
+
+  - it: refuses grpc.example.com:0 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:0'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:0" must be host:port'
+
+  - it: refuses grpc.example.com:70000 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:70000'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:70000" must be host:port'
+
+  - it: 'refuses grpc.example.com: as the ingestor endpoint'
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:" must be host:port'
+
+  - it: refuses :50051 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ':50051'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint ":50051" must be host:port'
+
+  - it: refuses grpc.example.com:99999999999999999999 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:99999999999999999999'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:99999999999999999999" must be host:port'
+
+  - it: refuses localhost:-1 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'localhost:-1'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost:\-1" must be host:port'
+
+  - it: refuses localhost:50051  as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'localhost:50051 '
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost:50051\ " must be host:port'
+
+  - it: accepts port 65535
+    set:
+      agent.ingestorEndpoint: grpc.example.com:65535
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+
+  - it: accepts an IPv6 endpoint in brackets with TLS
+    set:
+      agent.ingestorEndpoint: '[2001:db8::1]:443'
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  address: "\[2001:db8::1\]:443"$'
+        template: templates/configmap.yaml
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+
+  - it: refuses an http enrollment endpoint in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'http://enroll.example.com/v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an empty enrollment endpoint in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: ''
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an enrollment endpoint without a scheme in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'enroll.example.com/v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an upper-case scheme the agent refuses in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'HTTPS://enroll.example.com/v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses a non-text enrollment endpoint in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: ignores the enrollment endpoint with the static TLS secret
+    set:
+      tls.secretName: agent-tls
+      enrollment.endpoint: http://enroll.example.com/v1/enroll
+    asserts: *staticAsserts
+
+  - it: ignores the enrollment endpoint on loopback without a Secret
+    set:
+      agent.ingestorEndpoint: localhost:50051
+      apiKey.secretName: ""
+      tls.secretName: ""
+      enrollment.endpoint: http://enroll.example.com/v1/enroll
+    asserts: *loopbackAsserts
+
+  # SAC2: no value turns server verification or TLS off (there is no such
+  # value; these keys are ignored).
+  - it: keeps verify_server and TLS on whatever look-alike value is set
+    set:
+      tls.enabled: false
+      tls.verifyServer: false
+      tls.verify_server: false
+      tls.insecure: true
+      verifyServer: false
+      agent.tls.enabled: false
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+
+  - it: keeps verify_server on with the static TLS secret and look-alike values
+    set:
+      tls.secretName: agent-tls
+      tls.verifyServer: false
+      tls.verify_server: false
+    asserts: *staticAsserts
+
+  # SAC3: nothing looser than the agent's loopback. [0:0:0:0:0:0:0:1]:50051
+  # is in scripts/render-checks.sh: helm-unittest does not tie an error
+  # message holding ":0:0" to its template.
+  - it: refuses the near-loopback '127.0.0.1.example.com:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '127.0.0.1.example.com:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "127\.0\.0\.1\.example\.com:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback 'localhost.example.com:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'localhost.example.com:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost\.example\.com:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback 'localhost.:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'localhost.:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost\.:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback 'LOCALHOST:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'LOCALHOST:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "LOCALHOST:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback '127.256.0.1:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '127.256.0.1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "127\.256\.0\.1:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback '0.0.0.0:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '0.0.0.0:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "0\.0\.0\.0:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback '[::]:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '[::]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\[::\]:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback '[localhost]:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '[localhost]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\[localhost\]:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback '[127.0.0.1]:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '[127.0.0.1]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\[127\.0\.0\.1\]:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback '127.0.0.01:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '127.0.0.01:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "127\.0\.0\.01:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback '127.1:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '127.1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "127\.1:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback ' localhost:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ' localhost:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\ localhost:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  - it: refuses the near-loopback '::ffff:127.0.0.1:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '::ffff:127.0.0.1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "::ffff:127\.0\.0\.1:50051" needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values'
+
+  # AC9: the environment values files
+  - it: renders TLS with the staging values
+    values:
+      - ../values-staging.yaml
+    asserts: &envAsserts
+      - matchRegex: *defaultAddress
+        template: templates/configmap.yaml
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - matchRegex: *defaultEnrollment
+        template: templates/configmap.yaml
+      - contains: *apiKeyEnv
+        template: templates/daemonset.yaml
+
+  - it: renders TLS with the prod values
+    values:
+      - ../values-prod.yaml
+    asserts: *envAsserts
