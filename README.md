@@ -158,6 +158,28 @@ Docker Hub, público. Para publicar uma nova versão, dispare o workflow `helm-p
 (GitHub Actions → Helm Publish (OCI) → Run workflow) depois de dar bump no `version` do
 `Chart.yaml`.
 
+### Coleta de logs no aegis-agent 0.5.0
+
+Em nós com containerd, use `--set agent.collectors.logs.enabled=true`.
+O coletor lê os links em `/host/var/log/containers` e acessa os arquivos
+em `/var/log/pods`. O chart não cria diretórios de logs no nó.
+
+**Ao atualizar instalações com Docker**, se os links de logs apontarem para
+`/var/lib/docker/containers`, acrescente estas opções aos valores da release
+para manter a montagem anterior em modo somente leitura.
+
+```yaml
+agent:
+  collectors:
+    logs:
+      enabled: true
+      mountDockerContainers: true
+```
+
+Essa opção exige que o diretório Docker já exista em todos os nós selecionados.
+Em clusters mistos, use releases com nomes distintos e `nodeSelector` mutuamente
+exclusivos para os dois grupos de nós. O Helm não detecta o runtime por nó.
+
 ### Upgrade do `aegis-agent` para 0.4.0: uid dedicado e init `prepare-state`
 
 Até o chart 0.3.8, o modo não privilegiado (`agent.privileged: false`, o

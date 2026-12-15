@@ -1,3 +1,7 @@
+{{- $logs := .Values.agent.collectors.logs -}}
+{{- if and (hasKey $logs "mountDockerContainers") (not (kindIs "bool" $logs.mountDockerContainers)) -}}
+{{- fail "agent.collectors.logs.mountDockerContainers must be a boolean" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -97,9 +101,11 @@ spec:
               mountPath: /host/var/log
               readOnly: true
             {{- if .Values.agent.collectors.logs.enabled }}
+            {{- if $logs.mountDockerContainers }}
             - name: dockercontainers
               mountPath: /var/lib/docker/containers
               readOnly: true
+            {{- end }}
             - name: varlogpods
               mountPath: /var/log/pods
               readOnly: true
@@ -185,10 +191,12 @@ spec:
             path: /var/log
             type: Directory
         {{- if .Values.agent.collectors.logs.enabled }}
+        {{- if $logs.mountDockerContainers }}
         - name: dockercontainers
           hostPath:
             path: /var/lib/docker/containers
             type: Directory
+        {{- end }}
         - name: varlogpods
           hostPath:
             path: /var/log/pods
