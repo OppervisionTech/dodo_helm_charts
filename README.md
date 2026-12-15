@@ -158,6 +158,67 @@ Docker Hub, público. Para publicar uma nova versão, dispare o workflow `helm-p
 (GitHub Actions → Helm Publish (OCI) → Run workflow) depois de dar bump no `version` do
 `Chart.yaml`.
 
+### Upgrade do `aegis-agent` para 0.6.0: booleanos só como true ou false
+
+Até o chart 0.5.0, um booleano do agent dado como texto valia como verdadeiro
+nos templates, mesmo `"false"`. Com `--set-string agent.privileged=false`, ou
+`privileged: "false"` entre aspas num arquivo de values, o agent subia no modo
+privilegiado, que é root no nó. O mesmo acontecia com o coletor de logs (grupo
+0 e os mounts de logs), `workflows.allowScripts` (scripts e RBAC de Jobs),
+`agent.collectors.kubernetes` e `serviceAccount.create` (ClusterRole e token),
+`tolerateMasters` e os outros booleanos. Um nulo desligava em silêncio a
+NetworkPolicy (`networkPolicy.enabled`) ou a raiz somente leitura
+(`containerSecurityContext.readOnlyRootFilesystem`).
+
+A partir do 0.6.0, os booleanos do `values.yaml` do agent só aceitam `true` ou
+`false`. Texto (inclusive `"true"`, que funcionava por acaso), número, lista,
+mapa e nulo fazem o render falhar com uma mensagem que diz o value, o valor
+recebido e o que fazer, por exemplo:
+
+```
+agent.privileged must be a boolean (true or false), got "false" (string). ...
+agent.privileged is missing or null: set it to true or false; deleting a null line is not enough. ...
+```
+
+Exceções:
+
+- `agent.collectors.logs.mountDockerContainers` pode faltar, ou vir nulo
+  (`--set ...=null` tira a chave), e então vale `false`.
+- `podSecurityContext.runAsNonRoot` pode faltar ou vir nulo, e então vale
+  `true` (desde o 0.4.0). Qualquer outro valor que não seja booleano falha.
+- Num arquivo de values, `yes`, `no`, `on`, `off`, `y` e `n` sem aspas já são
+  booleanos para o YAML que o Helm lê, e passam. Prefira `true` e `false`.
+
+#### Como achar e corrigir
+
+- Veja os values da release com `helm get values <release> -n <namespace>` e
+  procure booleanos entre aspas (`"true"`, `"false"`) ou `null`.
+- Passe o booleano sem aspas: `--set` em vez de `--set-string`, e `true` ou
+  `false` sem aspas no arquivo de values.
+- Argo CD: parâmetro do Helm sem `forceString: true`. Terraform
+  (`helm_release`): bloco `set` sem `type = "string"`.
+- Se a release já tem o texto ou o nulo nos values, mantenha os values dela e
+  passe o booleano no mesmo comando (Helm 3.14 ou mais novo):
+
+  ```bash
+  helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values \
+    --set agent.privileged=<true ou false>
+  ```
+
+  Um `--set` para cada value com erro. **Sem `--reuse-values` ou
+  `--reset-then-reuse-values`, o `helm upgrade` descarta os values da release**
+  e instala com os padrões do chart: o agent perde, por exemplo, o
+  `apiKey.secretName` e o endpoint, e para de enviar dados, mesmo com o
+  `--wait` verde. Quem guarda os values num arquivo (GitOps) corrige o arquivo
+  e usa `-f` como sempre.
+- Para um value nulo, apagar a linha do `null` não basta: a release antiga
+  continua sem a chave. Ponha `true` ou `false`.
+- Quando o render falha, nada é aplicado no cluster, e os pods atuais
+  continuam rodando.
+- O `helm lint` não acusa o erro: em modo lint, o Helm só mostra
+  `[INFO] Fail: ...` e passa. `helm template`, `helm install` e `helm upgrade`
+  falham.
+
 ### Coleta de logs no aegis-agent 0.5.0
 
 Em nós com containerd, use `--set agent.collectors.logs.enabled=true`.

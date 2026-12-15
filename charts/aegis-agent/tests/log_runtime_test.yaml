@@ -69,4 +69,4 @@ tests:
       agent.collectors.logs.mountDockerContainers: "false"
     asserts:
       - failedTemplate:
-          errorMessage: agent.collectors.logs.mountDockerContainers must be a boolean
+          errorPattern: '^agent\.collectors\.logs\.mountDockerContainers must be a boolean'

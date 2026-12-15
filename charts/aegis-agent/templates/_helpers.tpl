@@ -1,5 +1,123 @@
 {{/*
 ----------------------------------------------------------------------
+aegis-agent.booleanGuards — Fails the render when a boolean of the chart is
+not true or false (HU313).
+A template `if` takes any non-empty text as true, so "false" given as text
+(--set-string, quotes in a values file, a tool that passes parameters as
+strings) turned on root on the node, group 0 and the log mounts, workflow
+scripts and the cluster RBAC, while the configmap, which prints the value
+as is, said the opposite. A null was false in silence: no NetworkPolicy,
+a writable root filesystem. Numbers, lists and maps are refused too.
+Called on the first line of every template of the chart, outside any
+`if`. Helm renders every template before it filters, so one failure stops
+the whole chart, but it renders serviceaccount.yaml, rbac.yaml and
+networkpolicy.yaml before daemonset.yaml: without the guard there, a parent
+that is not a map (networkPolicy: false) stops at a Go template error
+instead of this message. The list also covers the values that the library
+helpers read.
+- Every boolean added to values.yaml or read in a template condition goes
+  in this list. scripts/render-checks.sh checks both sides: each boolean of
+  values.yaml must fail as text and as null, and each .Values path read in
+  an if, with, and, or, not, ternary or default of the agent templates (or
+  of the library helpers they include) must be here or in its list of
+  values that are not booleans.
+- $optional may be left out, which means false:
+  agent.collectors.logs.mountDockerContainers (#76; --reuse-values from
+  0.4.x does not bring it). A null from --set leaves it out too.
+- $nullable may be left out or null: podSecurityContext.runAsNonRoot, which
+  the library then makes true (HU293). Any other value fails here, before
+  the library, whose message would print the whole value. A parent that is
+  missing or not a map is left to the library, which reports only its kind.
+- Error messages show a wrong value through aegis-agent.shownValue: never a
+  map or a list, and at most 32 characters of text.
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis-agent.booleanGuards" -}}
+{{- $optional := list "agent.collectors.logs.mountDockerContainers" -}}
+{{- $nullable := list "podSecurityContext.runAsNonRoot" -}}
+{{- range $path := list
+      "serviceAccount.create"
+      "podSecurityContext.runAsNonRoot"
+      "containerSecurityContext.readOnlyRootFilesystem"
+      "metrics.enabled"
+      "agent.collectors.cpu"
+      "agent.collectors.memory"
+      "agent.collectors.disk"
+      "agent.collectors.network"
+      "agent.collectors.processes"
+      "agent.collectors.kubernetes"
+      "agent.collectors.logs.enabled"
+      "agent.collectors.logs.mountDockerContainers"
+      "agent.privileged"
+      "agent.disableHealthChecks"
+      "workflows.allowScripts"
+      "workflows.createNamespaces"
+      "workflows.allowHttp"
+      "identity.mountHostMachineId"
+      "tolerateMasters"
+      "networkPolicy.enabled"
+      "networkPolicy.allowDNS" -}}
+{{- $keys := splitList "." $path -}}
+{{- $last := sub (len $keys) 1 -}}
+{{- $isNullable := has $path $nullable -}}
+{{- $fix := printf "For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set %s=<true or false> (Helm 3.14+). Without --reuse-values or --reset-then-reuse-values, helm upgrade drops the values of the release." $path -}}
+{{- $node := $.Values -}}
+{{- $done := false -}}
+{{- range $i, $key := $keys -}}
+{{- if not $done -}}
+{{- $here := slice $keys 0 (add1 $i) | join "." -}}
+{{- $present := and (hasKey $node $key) (not (kindIs "invalid" (index $node $key))) -}}
+{{- $value := index $node $key -}}
+{{- if lt $i $last -}}
+{{- $rest := slice $keys (add1 $i) | join "." -}}
+{{- if $isNullable -}}
+{{- /* A missing or non-map parent is the library's to report (by kind only). */ -}}
+{{- if not (kindIs "map" $value) -}}
+{{- $done = true -}}
+{{- end -}}
+{{- else if not $present -}}
+{{- fail (printf "%s is missing or null: it must be a map holding %s (true or false). %s" $here $rest $fix) -}}
+{{- else if not (kindIs "map" $value) -}}
+{{- fail (printf "%s must be a map holding %s, got %s" $here $rest (include "aegis-agent.shownValue" $value)) -}}
+{{- end -}}
+{{- if not $done -}}
+{{- $node = $value -}}
+{{- end -}}
+{{- else if not $present -}}
+{{- if not (or $isNullable (and (has $path $optional) (not (hasKey $node $key)))) -}}
+{{- fail (printf "%s is missing or null: set it to true or false; deleting a null line is not enough. Upgrading with --reuse-values from an older chart can leave it out. %s" $path $fix) -}}
+{{- end -}}
+{{- else if not (kindIs "bool" $value) -}}
+{{- if $isNullable -}}
+{{- fail (printf "%s must be true or false, or left out, got %s. Use --set (not --set-string) or an unquoted true or false in the values file. %s" $path (include "aegis-agent.shownValue" $value) $fix) -}}
+{{- end -}}
+{{- fail (printf "%s must be a boolean (true or false), got %s. The chart templates take any non-empty text or non-zero number as true, so \"false\" in quotes would turn it on. Use --set (not --set-string) or an unquoted true or false in the values file. %s" $path (include "aegis-agent.shownValue" $value) $fix) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis-agent.shownValue — Internal. A value of the wrong type, for an error
+message: text quoted (at most 32 characters, cut by character, never
+inside a multi-byte one), a number with its type, and only the kind of a
+list or a map.
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis-agent.shownValue" -}}
+{{- if kindIs "string" . -}}
+{{- printf "%q (string)" (regexFind "(?s)^.{0,32}" .) -}}
+{{- else if or (kindIs "slice" .) (kindIs "map" .) -}}
+{{- printf "a %s" (kindOf .) -}}
+{{- else -}}
+{{- printf "%v (%s)" . (kindOf .) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
 aegis-agent.nonPrivilegedGuards — Fails the render when the non-privileged
 agent would run as root, in group 0, as nobody or with an added capability
 (HU293).

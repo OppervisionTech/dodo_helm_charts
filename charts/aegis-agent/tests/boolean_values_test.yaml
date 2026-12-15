@@ -1,0 +1,1035 @@
+# Booleans of the aegis-agent chart are true or false, never text, numbers or
+# null (HU313). A Go template `if` takes any non-empty text as true, so
+# --set-string agent.privileged=false, or "false" quoted in a values file,
+# used to turn on root on the node, group 0 and the log mounts, workflow
+# scripts and the cluster RBAC, while the configmap said the opposite.
+# aegis-agent.booleanGuards (templates/_helpers.tpl) refuses them on the
+# first line of every template, before any `if` reads them.
+#
+# Helm stops at the first template that fails, and helm-unittest reports the
+# failure only on that template. So every failure case sits in a suite with
+# one template (the daemonset suite also lists the configmap it includes),
+# then one suite for each other template. The last suite renders them all,
+# with valid booleans.
+#
+# helm-unittest gives numbers only as float64 and drops null keys: int64
+# (--set), null (--set x=null) and the values.yaml sync check (SAC6) are in
+# scripts/render-checks.sh.
+suite: aegis-agent booleans are true or false (HU313)
+templates:
+  - templates/daemonset.yaml
+  # daemonset.yaml includes it (checksum/config); Helm renders it after
+  # daemonset.yaml, so the failure is still reported on daemonset.yaml.
+  - templates/configmap.yaml
+tests:
+  # AC3: the full message, with the value, its type and what to do, also for
+  # an existing release (keep its values: an upgrade without reuse drops them).
+  - it: explains how to fix a boolean given as text
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: >-
+            ^agent\.privileged must be a boolean \(true or false\), got
+            "false" \(string\)\. .*Use --set \(not --set-string\) or an
+            unquoted true or false in the values file\. For an existing
+            release, keep its values and set it: helm upgrade <release>
+            <chart> -n <namespace> --reset-then-reuse-values --set
+            agent\.privileged=<true or false> \(Helm 3\.14\+\)\. Without
+            --reuse-values or --reset-then-reuse-values, helm upgrade drops
+            the values of the release\.$
+
+  # AC3, SAC1 to SAC5: text fails for every security boolean (B1 to B13),
+  # "true" too, and the empty text, which a template reads as false.
+  - it: refuses B1 agent.privileged as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B1 agent.privileged as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B1 agent.privileged as the empty text
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B1 agent.privileged as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B2 agent.collectors.logs.enabled as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B2 agent.collectors.logs.enabled as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B2 agent.collectors.logs.enabled as the empty text
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B2 agent.collectors.logs.enabled as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B3 agent.collectors.logs.mountDockerContainers as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.mountDockerContainers: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.mountDockerContainers must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B3 agent.collectors.logs.mountDockerContainers as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.mountDockerContainers: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.mountDockerContainers must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B3 agent.collectors.logs.mountDockerContainers as the empty text
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.mountDockerContainers: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.mountDockerContainers must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B3 agent.collectors.logs.mountDockerContainers as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.mountDockerContainers: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.mountDockerContainers must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B4 workflows.allowScripts as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowScripts must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B4 workflows.allowScripts as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowScripts must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B4 workflows.allowScripts as the empty text
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowScripts must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B4 workflows.allowScripts as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowScripts must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B5 workflows.createNamespaces as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      workflows.createNamespaces: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.createNamespaces must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B5 workflows.createNamespaces as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      workflows.createNamespaces: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.createNamespaces must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B5 workflows.createNamespaces as the empty text
+    template: templates/daemonset.yaml
+    set:
+      workflows.createNamespaces: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.createNamespaces must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B5 workflows.createNamespaces as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      workflows.createNamespaces: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.createNamespaces must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B6 workflows.allowHttp as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowHttp: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowHttp must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B6 workflows.allowHttp as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowHttp: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowHttp must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B6 workflows.allowHttp as the empty text
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowHttp: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowHttp must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B6 workflows.allowHttp as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowHttp: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowHttp must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B7 agent.collectors.kubernetes as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.kubernetes: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.kubernetes must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B7 agent.collectors.kubernetes as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.kubernetes: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.kubernetes must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B7 agent.collectors.kubernetes as the empty text
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.kubernetes: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.kubernetes must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B7 agent.collectors.kubernetes as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.kubernetes: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.kubernetes must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B8 serviceAccount.create as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      serviceAccount.create: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^serviceAccount\.create must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B8 serviceAccount.create as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      serviceAccount.create: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^serviceAccount\.create must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B8 serviceAccount.create as the empty text
+    template: templates/daemonset.yaml
+    set:
+      serviceAccount.create: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^serviceAccount\.create must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B8 serviceAccount.create as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      serviceAccount.create: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^serviceAccount\.create must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B9 networkPolicy.enabled as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B9 networkPolicy.enabled as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.enabled: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B9 networkPolicy.enabled as the empty text
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.enabled: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B9 networkPolicy.enabled as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.enabled: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B10 networkPolicy.allowDNS as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.allowDNS: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.allowDNS must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B10 networkPolicy.allowDNS as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.allowDNS: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.allowDNS must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B10 networkPolicy.allowDNS as the empty text
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.allowDNS: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.allowDNS must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B10 networkPolicy.allowDNS as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.allowDNS: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.allowDNS must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B11 identity.mountHostMachineId as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^identity\.mountHostMachineId must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B11 identity.mountHostMachineId as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^identity\.mountHostMachineId must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B11 identity.mountHostMachineId as the empty text
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^identity\.mountHostMachineId must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B11 identity.mountHostMachineId as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^identity\.mountHostMachineId must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B12 tolerateMasters as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B12 tolerateMasters as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B12 tolerateMasters as the empty text
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B12 tolerateMasters as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "no" \(string\)'
+
+  - it: refuses B13 containerSecurityContext.readOnlyRootFilesystem as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses B13 containerSecurityContext.readOnlyRootFilesystem as the text 'true'
+    template: templates/daemonset.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got "true" \(string\)'
+
+  - it: refuses B13 containerSecurityContext.readOnlyRootFilesystem as the empty text
+    template: templates/daemonset.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: '^containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got "" \(string\)'
+
+  - it: refuses B13 containerSecurityContext.readOnlyRootFilesystem as the text 'no'
+    template: templates/daemonset.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: "no"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got "no" \(string\)'
+
+  # AC4, SAC1 to SAC4: numbers fail too (float64 here, int64 in the script).
+  - it: refuses agent.privileged as the number 0
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got 0 \(float64\)'
+
+  - it: refuses agent.privileged as the number 1
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses agent.collectors.logs.enabled as the number 0
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean \(true or false\), got 0 \(float64\)'
+
+  - it: refuses agent.collectors.logs.enabled as the number 1
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses workflows.allowScripts as the number 0
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowScripts must be a boolean \(true or false\), got 0 \(float64\)'
+
+  - it: refuses workflows.allowScripts as the number 1
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowScripts must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses agent.collectors.kubernetes as the number 0
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.kubernetes: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.kubernetes must be a boolean \(true or false\), got 0 \(float64\)'
+
+  - it: refuses agent.collectors.kubernetes as the number 1
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.kubernetes: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.kubernetes must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses tolerateMasters as the number 0
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got 0 \(float64\)'
+
+  - it: refuses tolerateMasters as the number 1
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got 1 \(float64\)'
+
+  # SAC1: other spellings of false, as text, on the root and control plane
+  # switches.
+  - it: refuses agent.privileged as the text 'False'
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "False"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "False" \(string\)'
+
+  - it: refuses agent.privileged as the text '0'
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "0"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean \(true or false\), got "0" \(string\)'
+
+  - it: refuses tolerateMasters as the text 'False'
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "False"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "False" \(string\)'
+
+  - it: refuses tolerateMasters as the text '0'
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "0"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "0" \(string\)'
+
+  # SAC2 to SAC5: a number fails on the other security booleans too.
+  - it: refuses B3 agent.collectors.logs.mountDockerContainers as the number 1
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.mountDockerContainers: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.mountDockerContainers must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B5 workflows.createNamespaces as the number 1
+    template: templates/daemonset.yaml
+    set:
+      workflows.createNamespaces: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.createNamespaces must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B6 workflows.allowHttp as the number 1
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowHttp: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowHttp must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B8 serviceAccount.create as the number 1
+    template: templates/daemonset.yaml
+    set:
+      serviceAccount.create: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^serviceAccount\.create must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B9 networkPolicy.enabled as the number 1
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.enabled: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B10 networkPolicy.allowDNS as the number 1
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy.allowDNS: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.allowDNS must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B11 identity.mountHostMachineId as the number 1
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^identity\.mountHostMachineId must be a boolean \(true or false\), got 1 \(float64\)'
+
+  - it: refuses B13 containerSecurityContext.readOnlyRootFilesystem as the number 1
+    template: templates/daemonset.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got 1 \(float64\)'
+
+  # AC3: the other seven booleans (B14 to B20) follow the same rule.
+  - it: refuses agent.disableHealthChecks as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.disableHealthChecks: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.disableHealthChecks must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses metrics.enabled as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      metrics.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^metrics\.enabled must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses agent.collectors.cpu as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.cpu: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.cpu must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses agent.collectors.memory as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.memory: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.memory must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses agent.collectors.disk as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.disk: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.disk must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses agent.collectors.network as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.network: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.network must be a boolean \(true or false\), got "false" \(string\)'
+
+  - it: refuses agent.collectors.processes as the text 'false'
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.processes: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.processes must be a boolean \(true or false\), got "false" \(string\)'
+
+  # AC6: a parent that is not a map fails with the chart's message, not with
+  # a Go template error.
+  - it: refuses networkPolicy as a boolean
+    template: templates/daemonset.yaml
+    set:
+      networkPolicy: false
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy must be a map holding enabled, got false \(bool\)'
+
+  - it: refuses agent.collectors as text
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors: x
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors must be a map holding cpu, got "x" \(string\)'
+
+  - it: refuses workflows as a list
+    template: templates/daemonset.yaml
+    set:
+      workflows:
+        - allowScripts
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows must be a map holding allowScripts, got a slice'
+
+  - it: refuses a boolean given as a map
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters:
+        enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got a map'
+
+  # SAC7: runAsNonRoot may be left out or null (the library makes it true),
+  # but any other value fails in the guard, which never prints a map or more
+  # than 32 characters of text (the library message prints the whole value).
+  - it: refuses runAsNonRoot as a map without printing it
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext.runAsNonRoot:
+        apiKey: leak-me-123
+    asserts:
+      - failedTemplate:
+          errorPattern: '^podSecurityContext\.runAsNonRoot must be true or false, or left out, got a map\. '
+
+  - it: shows at most 32 characters of a runAsNonRoot text
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext.runAsNonRoot: abcdefghijklmnopqrstuvwxyz0123456789ABCD
+    asserts:
+      - failedTemplate:
+          errorPattern: '^podSecurityContext\.runAsNonRoot must be true or false, or left out, got "abcdefghijklmnopqrstuvwxyz012345" \(string\)\. '
+
+  # The cut is by character, never inside a multi-byte one.
+  - it: cuts a long text at 32 characters, not bytes
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaéé"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^tolerateMasters must be a boolean \(true or false\), got "a{31}é" \(string\)\. '
+
+  # AC7: the boolean guard runs first; the HU293 message for the 0.3.8
+  # defaults does not change.
+  - it: reports the text boolean before the root uid
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: "false"
+      podSecurityContext.runAsUser: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.privileged must be a boolean'
+
+  - it: keeps the HU293 message for the 0.3.8 defaults
+    template: templates/daemonset.yaml
+    values:
+      - values/chart-0.3.8-defaults.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'runAsUser cannot be 0 in the non-privileged mode.*--reset-then-reuse-values'
+---
+# SAC1 to SAC5: serviceaccount.yaml calls the guard on its first line too, so it refuses
+# on its own, whatever order Helm renders the templates in.
+suite: aegis-agent booleans, serviceaccount.yaml on its own (HU313)
+templates:
+  - templates/serviceaccount.yaml
+tests:
+  - it: renders no ServiceAccount when serviceAccount.create is text
+    set:
+      serviceAccount.create: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^serviceAccount\.create must be a boolean \(true or false\), got "false" \(string\)'
+---
+# SAC1 to SAC5: rbac.yaml calls the guard on its first line too, so it refuses
+# on its own, whatever order Helm renders the templates in.
+suite: aegis-agent booleans, rbac.yaml on its own (HU313)
+templates:
+  - templates/rbac.yaml
+tests:
+  - it: renders no RBAC when workflows.allowScripts is text
+    set:
+      workflows.allowScripts: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowScripts must be a boolean \(true or false\), got "false" \(string\)'
+---
+# SAC1 to SAC5: networkpolicy.yaml calls the guard on its first line too, so it refuses
+# on its own, whatever order Helm renders the templates in.
+suite: aegis-agent booleans, networkpolicy.yaml on its own (HU313)
+templates:
+  - templates/networkpolicy.yaml
+tests:
+  - it: renders no NetworkPolicy when networkPolicy.enabled is text
+    set:
+      networkPolicy.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be a boolean \(true or false\), got "false" \(string\)'
+---
+# SAC1 to SAC5: configmap.yaml calls the guard on its first line too, so it refuses
+# on its own, whatever order Helm renders the templates in.
+suite: aegis-agent booleans, configmap.yaml on its own (HU313)
+templates:
+  - templates/configmap.yaml
+tests:
+  - it: renders no configmap when a collector is text
+    set:
+      agent.collectors.logs.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean \(true or false\), got "false" \(string\)'
+---
+# AC2: true and false (booleans) keep doing what they did, on both sides.
+suite: aegis-agent booleans still work as booleans (HU313)
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+  - templates/rbac.yaml
+  - templates/networkpolicy.yaml
+  - templates/serviceaccount.yaml
+tests:
+  - it: renders the privileged mode only with agent.privileged true
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            privileged: true
+            readOnlyRootFilesystem: false
+      - notExists:
+          path: spec.template.spec.initContainers
+
+  - it: renders the non-privileged mode with agent.privileged false
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: false
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 61000
+      - notExists:
+          path: spec.template.spec.containers[0].securityContext.privileged
+
+  - it: gives group 0 and the pod logs only with logs.enabled true
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.supplementalGroups
+          value:
+            - 0
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: varlogpods
+            hostPath:
+              path: /var/log/pods
+              type: Directory
+
+  - it: gives neither group 0 nor the pod logs with logs.enabled false
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.supplementalGroups
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "varlogpods")]
+
+  - it: allows scripts, with the Role and the Namespace, only with allowScripts true
+    template: templates/rbac.yaml
+    set:
+      workflows.allowScripts: true
+    asserts:
+      - containsDocument:
+          kind: Role
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: RELEASE-NAME-aegis-agent-workflow-scripts
+          namespace: dodo-workflows
+          any: true
+      - containsDocument:
+          kind: Namespace
+          apiVersion: v1
+          name: dodo-workflows
+          any: true
+
+  - it: creates no Namespace with createNamespaces false
+    template: templates/rbac.yaml
+    set:
+      workflows.allowScripts: true
+      workflows.createNamespaces: false
+    asserts:
+      - containsDocument:
+          kind: Role
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: RELEASE-NAME-aegis-agent-workflow-scripts
+          namespace: dodo-workflows
+          any: true
+      - hasDocuments:
+          count: 4
+
+  - it: sets no script or HTTP env with allowScripts and allowHttp false
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowScripts: false
+      workflows.allowHttp: false
+      workflows.httpAllow:
+        - api.example.com
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "DODO_ALLOW_SCRIPTS")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "DODO_ALLOW_HTTP")]
+
+  - it: sets the HTTP env with allowHttp true
+    template: templates/daemonset.yaml
+    set:
+      workflows.allowHttp: true
+      workflows.httpAllow:
+        - api.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DODO_HTTP_ALLOW
+            value: api.example.com
+
+  - it: grants no cluster RBAC or token with collectors.kubernetes false
+    template: templates/rbac.yaml
+    set:
+      agent.collectors.kubernetes: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: mounts no token with collectors.kubernetes false
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.kubernetes: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.automountServiceAccountToken
+
+  - it: creates no ServiceAccount with serviceAccount.create false
+    template: templates/serviceaccount.yaml
+    set:
+      serviceAccount.create: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # SAC5: the NetworkPolicy goes away and DNS closes only with a boolean false.
+  - it: renders no NetworkPolicy with networkPolicy.enabled false
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: closes DNS with networkPolicy.allowDNS false
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.allowDNS: false
+    asserts:
+      - notContains:
+          path: spec.egress
+          content:
+            to: []
+            ports:
+              - protocol: UDP
+                port: 53
+              - protocol: TCP
+                port: 53
+
+  - it: leaves the root filesystem writable only with readOnlyRootFilesystem false
+    template: templates/daemonset.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: false
+
+  - it: mounts no machine-id with mountHostMachineId false
+    template: templates/daemonset.yaml
+    set:
+      identity.mountHostMachineId: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "machine-id")]
+
+  - it: tolerates the control plane only with tolerateMasters true
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: true
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: node-role.kubernetes.io/control-plane
+            operator: Exists
+            effect: NoSchedule
+
+  - it: tolerates no control plane with tolerateMasters false
+    template: templates/daemonset.yaml
+    set:
+      tolerateMasters: false
+    asserts:
+      - isNullOrEmpty:
+          path: spec.template.spec.tolerations
