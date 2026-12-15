@@ -337,6 +337,75 @@ if ! bool_paths=$(list_bools charts/aegis-agent/values.yaml) || ! grep -qx 'agen
   printf '%s\n' "${bool_paths:-}" | tail -n 3 | sed 's/^/      /'
   exit 1
 fi
+in_list() {
+  grep -qxF -- "$1" <<<"$2"
+}
+
+# cond_paths AGENT_TEMPLATES_DIR LIBRARY_TEMPLATES_DIR: every .Values path
+# that a condition (if, with, and, or, not, ternary, default) reads in the
+# agent templates and in the library helpers they include.
+cond_paths() {
+  :
+}
+
+# A fixture: the agent template, an alias of a values map, a library helper
+# included through another one, and one that nobody includes.
+mkdir -p "${tmp}/cond/agent" "${tmp}/cond/lib"
+cat >"${tmp}/cond/agent/ds.yaml" <<'EOF'
+{{- $logs := .Values.agent.collectors.logs -}}
+{{- if .Values.agent.hostNetwork }}
+{{- if and $logs.enabled (not $.Values.x.y) }}
+{{ include "lib.used" . }}
+{{- with .Values.tolerations }}
+{{ .Values.plain.value }}
+{{- $v := .Values.a.b | default "z" }}
+{{- end }}
+{{- end }}
+{{- end }}
+EOF
+cat >"${tmp}/cond/lib/_helpers.tpl" <<'EOF'
+{{- define "lib.used" -}}
+{{- if .Values.used.flag }}x{{ end }}
+{{ include "lib.inner" . }}
+{{- end }}
+{{- define "lib.unused" -}}
+{{- if .Values.unused.flag }}x{{ end }}
+{{- end }}
+{{- define "lib.inner" -}}
+{{- ternary "a" "b" .Values.inner.flag }}
+{{- end }}
+EOF
+out=$(cond_paths "${tmp}/cond/agent" "${tmp}/cond/lib" 2>&1 || true)
+want=$'a.b\nagent.collectors.logs.enabled\nagent.hostNetwork\ninner.flag\ntolerations\nused.flag\nx.y'
+if [ "${out}" = "${want}" ]; then
+  ok "templates: conditions are read from the agent and the library helpers it includes"
+else
+  ko "templates: conditions are read from the agent and the library helpers it includes" "listed something else"
+fi
+
+# Values that the agent templates read in a condition but that are not
+# booleans: text, numbers, lists and maps, where empty means off on purpose.
+# Every other path read in a condition must be in the guard list.
+NON_BOOLEANS='
+'
+guard_paths=$(awk '
+  /range \$path := list/ { f = 1; next }
+  f && match($0, /"[^"]+"/) { print substr($0, RSTART + 1, RLENGTH - 2) }
+  f && /-}}/ { f = 0 }
+' charts/aegis-agent/templates/_helpers.tpl)
+for path in $(cond_paths charts/aegis-agent/templates charts/_library/templates); do
+  if in_list "${path}" "${guard_paths}"; then
+    continue
+  fi
+  if in_list "${path}" "${NON_BOOLEANS}"; then
+    if in_list "${path}" "${bool_paths}"; then
+      ko "templates: ${path} is a boolean in values.yaml" "move it from NON_BOOLEANS to the guard list"
+    fi
+    continue
+  fi
+  ko "templates: ${path} is read in a condition" "add it to the guard list, or to NON_BOOLEANS here if it is not a boolean"
+done
+
 # The guard's own lists of keys that may be left out ($optional: then
 # false) or also null ($nullable: then the library default).
 helpers=charts/aegis-agent/templates/_helpers.tpl
@@ -344,9 +413,6 @@ helpers=charts/aegis-agent/templates/_helpers.tpl
 optional_paths=$(sed -n 's/.*\$optional := list \(.*\) -}}.*/\1/p' "${helpers}" | tr -d '"' | tr ' ' '\n')
 # shellcheck disable=SC2016
 nullable_paths=$(sed -n 's/.*\$nullable := list \(.*\) -}}.*/\1/p' "${helpers}" | tr -d '"' | tr ' ' '\n')
-in_list() {
-  grep -qxF -- "$1" <<<"$2"
-}
 for path in ${bool_paths}; do
   re=${path//./\\.}
   expect_fail "agent: --set-string ${path}=false is refused" aegis-agent \
