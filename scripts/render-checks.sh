@@ -336,9 +336,10 @@ parser_lists "parser: list items at the parent indent" \
   'b'
 
 # Every key of the agent values.yaml whose default is a boolean.
-if ! bool_paths=$(list_bools charts/aegis-agent/values.yaml) || ! grep -qx 'agent\.privileged' <<<"${bool_paths}"; then
+if ! bool_paths=$(list_bools charts/aegis-agent/values.yaml 2>"${tmp}/list-bools.err") ||
+  ! grep -qx 'agent\.privileged' <<<"${bool_paths}"; then
   echo "FAIL  could not list the booleans of charts/aegis-agent/values.yaml"
-  printf '%s\n' "${bool_paths:-}" | tail -n 3 | sed 's/^/      /'
+  sed 's/^/      /' "${tmp}/list-bools.err"
   exit 1
 fi
 in_list() {
@@ -531,15 +532,15 @@ for path in ${NON_BOOLEANS}; do
   if ! in_list "${path}" "${read_paths}"; then
     ko "templates: ${path} is in NON_BOOLEANS but no condition reads it" "remove it from NON_BOOLEANS"
   fi
+  if in_list "${path}" "${bool_paths}" || in_list "${path}" "${guard_paths}"; then
+    ko "templates: ${path} is in NON_BOOLEANS but it is a boolean" "keep it only in the guard list"
+  fi
 done
 for path in ${read_paths}; do
   if in_list "${path}" "${guard_paths}"; then
     continue
   fi
   if in_list "${path}" "${NON_BOOLEANS}"; then
-    if in_list "${path}" "${bool_paths}"; then
-      ko "templates: ${path} is a boolean in values.yaml" "move it from NON_BOOLEANS to the guard list"
-    fi
     continue
   fi
   ko "templates: ${path} is read in a condition" "add it to the guard list, or to NON_BOOLEANS here if it is not a boolean"
