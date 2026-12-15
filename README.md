@@ -61,7 +61,10 @@ make template CHART=aegis-agent ENV=dev
 # Run unit tests
 make test
 
-# Deploy a chart
+# Deploy a chart. values/values-<env>.yaml have one key per chart (umbrella
+# format), which a chart installed on its own ignores: aegis-agent then
+# installs with its defaults, which point to the staging endpoint and need
+# the aegis-agent-credentials Secret (see "Instalação pública (OCI)").
 helm install aegis-agent charts/aegis-agent -f values/values-dev.yaml -n aegisops
 
 # Deploy with environment values
@@ -151,12 +154,15 @@ Uma versão já publicada não é sobrescrita: todo merge que muda o chart sobe 
 
 O jeito recomendado de instalar é o `get.sh --mode k8s` do `dodo_agent`, que
 cria o Secret e chama o chart. Para instalar sem ele, crie antes o Secret com a
-API key e passe o endpoint junto com o do enrollment:
+API key e passe o endpoint junto com o do enrollment. A key é lida sem eco e
+vai pelo stdin, para não ficar no histórico do shell nem na lista de processos:
 
 ```bash
 kubectl create namespace aegis-agent
-kubectl -n aegis-agent create secret generic aegis-agent-credentials \
-  --from-literal=api-key=<sua-api-key>
+printf 'API key: '; read -rs DODO_API_KEY; echo
+printf '%s' "$DODO_API_KEY" | kubectl -n aegis-agent create secret generic \
+  aegis-agent-credentials --from-file=api-key=/dev/stdin
+unset DODO_API_KEY
 
 helm install aegis-agent oci://ghcr.io/oppervisiontech/charts/aegis-agent \
   --version <versão> --namespace aegis-agent \
@@ -168,8 +174,11 @@ helm install aegis-agent oci://ghcr.io/oppervisiontech/charts/aegis-agent \
 Os três values acima são também os padrões do chart (o endpoint do staging,
 enquanto a produção não existe). Com um certificado próprio em vez do
 self-enrollment, acrescente `--set tls.secretName=<seu-secret-mtls>` (chaves
-`ca.crt`, `tls.crt` e `tls.key`). Sem nenhum dos dois Secrets, o chart recusa a
-instalação: ver "Upgrade do `aegis-agent` para 0.7.0".
+`ca.crt`, `tls.crt` e `tls.key`). Com outro `agent.ingestorEndpoint`, passe
+sempre o `enrollment.endpoint` do mesmo ambiente: o chart recusa um endpoint
+próprio com o enrollment padrão do staging, como o `get.sh`. Sem nenhum dos
+dois Secrets, o chart recusa a instalação: ver "Upgrade do `aegis-agent` para
+0.7.0".
 
 A imagem default (`image.repository`) já aponta para `enzotrevisan9/dodo-agent` no
 Docker Hub, público.
@@ -199,11 +208,23 @@ A partir do 0.7.0:
   puro só dentro do pod (o agent não usa `hostNetwork`), para testes locais
   sem backend. Nomes como `aegis-ingestor`, `*.svc` e `*.cluster.local`, que
   antes passavam sem TLS, agora precisam de um dos dois Secrets.
-- **O chart também recusa no render:** endpoint com esquema (`https://`) ou
-  sem porta de 1 a 65535; `enrollment.endpoint` que não começa com `https://`
-  no self-enrollment; nome de Secret ou endpoint que não é texto (por exemplo
-  `--set tls.secretName=true`). Nome de Secret nulo (`--set
-  tls.secretName=null`) vale como vazio.
+- **Endpoint próprio pede o enrollment do mesmo ambiente.** No
+  self-enrollment, um `agent.ingestorEndpoint` diferente do padrão com o
+  `enrollment.endpoint` padrão é recusado: a API key iria para o enrollment
+  do staging, como o `get.sh` também recusa.
+- **O chart também recusa no render:**
+  - endpoint com esquema (`https://`), `@`, `/` ou espaço, ou sem porta de 1 a
+    65535; o userinfo (até o último `@`) sai como `***` na mensagem;
+  - `enrollment.endpoint` sem `https://`, sem host ou com `@` ou espaço, no
+    self-enrollment;
+  - `tls` ou `apiKey` que não é mapa (`--set tls=null`, por exemplo);
+  - nome de Secret ou endpoint que não é texto (`--set tls.secretName=true`);
+  - nome de Secret que não é DNS-1123 ou que o YAML lê como nulo, booleano ou
+    número (`null`, `true`, `yes`, `123`): o DaemonSet escreve o nome sem
+    aspas. Um Secret com um nome assim precisa ser renomeado;
+  - `agent.port` que não é inteiro de 1 a 65535 (texto, com aspas, é recusado).
+
+  Nome de Secret nulo (`--set tls.secretName=null`) vale como vazio.
 
 #### Como fazer o upgrade
 
@@ -218,11 +239,20 @@ A partir do 0.7.0:
   "aegis-ingestor:50051" needs TLS`. Nada muda no cluster, e os pods atuais
   continuam rodando. Use `--reset-then-reuse-values` (Helm 3.14 ou mais novo)
   ou passe os seus values de novo (`-f` ou `--set`).
-- **Ingestor interno com `tls.secretName` e o endpoint padrão:** o endpoint
-  padrão passa a ser o público. A verificação TLS falha contra a CA privada e
-  nada é enviado, mas o agent para de falar com o ingestor interno. Passe o
-  endpoint explícito, por exemplo
-  `--set agent.ingestorEndpoint=aegis-ingestor.<namespace>.svc:50051`.
+- **Ingestor interno: passe o endpoint antes do upgrade.** Quem usava o
+  endpoint padrão do 0.6.0 ou anterior (`aegis-ingestor:50051`), com
+  `tls.secretName` ou com `apiKey.secretName`, passa a apontar para o endpoint
+  público do staging. O agent confia nas raízes públicas além do
+  `ca_cert_path`, então aceita o certificado do staging e **passa a mandar a
+  telemetria para lá**. No `helm upgrade`, passe
+  `--set agent.ingestorEndpoint=aegis-ingestor.<namespace>.svc:50051` e, com
+  `apiKey.secretName`, também
+  `--set enrollment.endpoint=https://<host>/v1/enroll` do seu ambiente (o
+  chart recusa o endpoint interno com o enrollment padrão do staging). Com
+  `--reuse-values`, o endpoint interno antigo volta: com `tls.secretName`, o
+  agent continua no ingestor interno; com `apiKey.secretName`, o chart recusa
+  o par com o enrollment padrão do staging. Prefira
+  `--reset-then-reuse-values` com os dois values explícitos.
 - Agent anterior ao 0.3.0 com ingestor interno em texto puro não é suportado:
   atualize o agent e use TLS.
 
