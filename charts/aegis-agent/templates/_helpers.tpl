@@ -368,3 +368,23 @@ enroll
 loopback
 {{- end -}}
 {{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis-agent.healthPort — agent.port, the probe port, as an integer from 1
+to 65535 (review of HU314). It goes inside quotes in agent.yaml, so text
+(--set-string or quotes) is refused: a quote or a line break would change
+the config. --set gives int64, values files and helm-unittest float64.
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis-agent.healthPort" -}}
+{{- $p := .Values.agent.port -}}
+{{- $s := "" -}}
+{{- if or (kindIs "int" $p) (kindIs "int64" $p) (kindIs "float64" $p) -}}
+{{- $s = toString $p -}}
+{{- end -}}
+{{- if not (and (regexMatch "^[0-9]{1,5}$" $s) (ge (atoi $s) 1) (le (atoi $s) 65535)) -}}
+{{- fail "agent.port must be an integer from 1 to 65535 (the probe port), as a number: --set agent.port=9090, not --set-string or quotes" -}}
+{{- end -}}
+{{- $s -}}
+{{- end }}

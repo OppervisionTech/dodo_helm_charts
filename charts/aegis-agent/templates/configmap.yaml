@@ -50,7 +50,7 @@ data:
     # on all interfaces so the kubelet can reach it on the pod IP.
     health:
       enabled: true
-      listen: "0.0.0.0:{{ .Values.agent.port }}"
+      listen: "0.0.0.0:{{ include "aegis-agent.healthPort" . }}"
 
     config_pull_interval_seconds: 0
     agent_id_path: "/var/lib/aegis-agent/agent-id"
