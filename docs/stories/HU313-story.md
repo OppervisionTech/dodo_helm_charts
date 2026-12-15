@@ -265,6 +265,7 @@ Todos os `if`, `with`, `and`, `or` e `not` dos templates do agent e dos helpers 
 - `docs/stories/HU313-story.md` (este arquivo)
 - `charts/aegis-agent/templates/_helpers.tpl` (helper `aegis-agent.booleanGuards`)
 - `charts/aegis-agent/templates/daemonset.yaml` (só as linhas 1-4)
+- `charts/aegis-agent/templates/configmap.yaml`, `rbac.yaml`, `networkpolicy.yaml` e `serviceaccount.yaml` (só o `include` na linha 1; desvio da implementação, ver "Resultado da implementação")
 - `charts/aegis-agent/values.yaml` (só comentários)
 - `charts/aegis-agent/Chart.yaml` (versão)
 - `charts/aegis-agent/tests/boolean_values_test.yaml` (nova)
@@ -272,7 +273,7 @@ Todos os `if`, `with`, `and`, `or` e `not` dos templates do agent e dos helpers 
 - `scripts/render-checks.sh`
 - `README.md` (seção nova de upgrade)
 
-Ficam como estão: `configmap.yaml`, `rbac.yaml`, `networkpolicy.yaml`, `serviceaccount.yaml` (a guarda central dispensa mudar cada `if`; o Gate 1 os listava como prováveis), `values-staging.yaml` e `values-prod.yaml` do agent (os booleanos lá já são booleanos), as outras suítes, `charts/_library`, os outros charts, `values/`, `helm-ci.yml` (o script já roda no job `unittest`) e o `Makefile`.
+Ficam como estão: os `if` de `configmap.yaml`, `rbac.yaml`, `networkpolicy.yaml` e `serviceaccount.yaml` (a guarda central dispensa mudar cada `if`; o Gate 1 os listava como prováveis), `values-staging.yaml` e `values-prod.yaml` do agent (os booleanos lá já são booleanos), as outras suítes, `charts/_library`, os outros charts, `values/`, `helm-ci.yml` (o script já roda no job `unittest`) e o `Makefile`.
 
 ---
 
@@ -282,7 +283,7 @@ Ficam como estão: `configmap.yaml`, `rbac.yaml`, `networkpolicy.yaml`, `service
 - **Leitura do caminho.** Para cada caminho da lista, desça mapa a mapa com `hasKey` e `kindIs "map"`. Pai que não é mapa: `fail` com o caminho do pai. Chave ausente ou `kindIs "invalid"`: `fail` "missing or null", menos no `mountDockerContainers` (ausente = ok). Depois, `kindIs "bool"` ou `fail`.
 - **Mensagem com o valor:** `printf "%s must be a boolean (true or false), got %#v (%s). ..." $path $raw (kindOf $raw)` ou equivalente; o `%#v` põe aspas no texto, e o usuário vê que era texto.
 - **A lista é um `list` literal no helper**, na ordem do `values.yaml`, com um comentário: "todo booleano novo do values.yaml entra aqui; o render-checks.sh confere".
-- **Guarda primeiro.** O `include` fica na linha 1 do `daemonset.yaml`, antes do `apiVersion`, fora de qualquer `if`, como o #76. Os guards da HU293 vêm depois, dentro do `else`.
+- **Guarda primeiro.** O `include` fica na linha 1 do `daemonset.yaml`, antes do `apiVersion`, fora de qualquer `if`, como o #76, e na linha 1 dos outros 4 templates (desvio da implementação). Os guards da HU293 vêm depois, dentro do `else`.
 - **Script.** A lista do `render-checks.sh` sai do `values.yaml` com awk pelo recuo (2 espaços), pegando linhas `chave: true|false`. Se aparecer booleano dentro de lista, o awk não monta o caminho: o script falha alto, em vez de pular. O `runAsNonRoot` também falha com `--set-string` (pela library), então entra na mesma checagem.
 - **helm-unittest:** texto com aspas no `set`; nulo e int64 só no script. `failedTemplate` com `errorPattern`.
 - `helm dependency build --skip-refresh charts/aegis-agent` antes do `helm unittest`.
@@ -308,9 +309,10 @@ A HU314 mexe no `configmap.yaml`, no `values.yaml` (bloco de TLS e `apiKey`), no
 2. **`Chart.yaml`: conflito certo.** Fica a versão do `main` e sobe o minor de novo (se a HU314 publicou 0.6.0, esta vira 0.7.0; o título da seção do README acompanha). Nunca republicar uma versão já publicada: o `helm-publish.yml` pula versão existente.
 3. **`README.md`: conflito provável** (as duas acrescentam seção de upgrade no mesmo ponto). Ficam as duas, a mais nova em cima.
 4. **`scripts/render-checks.sh`: conflito provável** se as duas acrescentarem casos no fim. Ficam os dois blocos.
-5. **`values.yaml`: conflito possível.** Esta HU só mexe em comentários perto do topo e do `agent.privileged` (`:137-140`); a HU314, no bloco `ingestorEndpoint`, `tls` e `apiKey` (`:127-190`). Os hunks podem ficar a menos de 3 linhas um do outro.
-6. **Semântica, sem conflito textual:** se a HU314 fizer o padrão falhar sem `apiKey.secretName` (Q1 dela), os casos desta HU que esperam render com sucesso (`boolean_values_test.yaml` e `render-checks.sh`) passam a precisar do mesmo `set` de base que ela usar nas outras suítes. Se esta HU entrar antes, a HU314 acrescenta esse `set` à suíte nova.
-7. Não há `__snapshot__` no repo; as suítes são escritas à mão. Depois do rebase, rodar a Task 6 inteira de novo.
+5. **`configmap.yaml`: conflito possível.** Esta HU só acrescenta o `include` da guarda na linha 1; se a HU314 mexer no começo do arquivo, ficam as duas mudanças, com o `include` na primeira linha.
+6. **`values.yaml`: conflito possível.** Esta HU só mexe em comentários perto do topo e do `agent.privileged` (`:137-140`); a HU314, no bloco `ingestorEndpoint`, `tls` e `apiKey` (`:127-190`). Os hunks podem ficar a menos de 3 linhas um do outro.
+7. **Semântica, sem conflito textual:** se a HU314 fizer o padrão falhar sem `apiKey.secretName` (Q1 dela), os casos desta HU que esperam render com sucesso (`boolean_values_test.yaml` e `render-checks.sh`) passam a precisar do mesmo `set` de base que ela usar nas outras suítes. Se esta HU entrar antes, a HU314 acrescenta esse `set` à suíte nova.
+8. Não há `__snapshot__` no repo; as suítes são escritas à mão. Depois do rebase, rodar a Task 6 inteira de novo.
 
 ---
 
@@ -322,6 +324,62 @@ Só local, sem cluster: os itens da Task 6, mais:
 - **V3.** `helm template` com os values de um release antigo simulado (texto em `agent.privileged`) e `--skip-schema-validation`: falha igual (D7).
 
 Sem k3s: a falha é no render, e a HU293 (V7) já mostrou que um render que falha no `helm upgrade` não aplica nada. Sem staging: ele não usa o chart. Na Validação e no PR, só comandos, contagens e mensagens.
+
+---
+
+## Resultado da implementação (2026-12-15, até o Gate 3)
+
+### Commits (branch `fix/HU313-chart-booleans`, base `gh/main` `86c888e`, sem rebase)
+- `49ca732` docs: Gate 2 aprovado com as recomendações.
+- `032a24e` test (RED): `boolean_values_test.yaml`, casos novos do `render-checks.sh` e `errorPattern` no caso do #76 (D6).
+- `4e41d0c` test (RED): casos de falha em suítes de um template só (desvio 2).
+- `585b095` fix: helper `aegis-agent.booleanGuards` (mais `aegis-agent.shownValue`) e o `include` na linha 1 dos 5 templates.
+- `213c8f9` fix: comentários no `values.yaml` (topo e `agent.privileged`).
+- `029414a` chore: `Chart.yaml` 0.6.0 e a seção de upgrade no README (D9, D10).
+- `f98753a` test: casos literais dos SACs (`"False"`, `"0"` e número nos outros booleanos de segurança).
+- O commit desta seção.
+
+### Testes
+- `helm unittest charts/aegis-agent` (helm-unittest 0.6.2, Helm 3.19.0): **11 suítes, 207 casos, todos passam**. Antes: 5 suítes e 98 casos (a story citava 103; a contagem medida em `86c888e` é 98). O arquivo novo tem 6 suítes e 109 casos.
+- RED: com os templates de `main`, os 79 casos de falha da suíte nova falhavam (73 porque o render passava com texto, número ou mapa; 4 do B3 porque a mensagem do #76 não tem valor nem tipo; 2 com erro de template do Go), e os 18 de booleano válido e da fixture 0.3.8 passavam. Os 12 casos do `f98753a` também falham em `main` (91 falhas com o arquivo final).
+- `scripts/render-checks.sh`: **72 checagens, todas passam** (15 antigas e 57 novas). A lista sai do `values.yaml`: 21 caminhos (os 20 do inventário e o `podSecurityContext.runAsNonRoot`). No RED, 55 das novas falhavam.
+- `yamllint -c .yamllint.yml charts/ values/`: sai com 0 (3 warnings antigos, nenhum no aegis-agent).
+- `make lint-all`: 26 charts, 0 falhas.
+- `helm template` de todos os charts com `values/values-{dev,qa,prod}.yaml`, como o CI: todos renderizam, menos o `aegis-falco`, que precisa baixar a dependência `falco` (sem rede aqui; o CI faz `helm repo add`). Igual em `main`, sem relação com esta HU.
+- AC1 e AC2: diff do render de `main` e do HEAD (`git archive` em diretórios temporários), com a cópia de `main` também em 0.6.0 para o label e o `checksum/config` baterem, ignorando só o `aegisops.io/deploy-timestamp` (hora do render). **89 casos, 89 iguais**: os padrões, `values-staging.yaml` e `values-prod.yaml` do chart, `values/values-{dev,qa,prod}.yaml`, os 20 booleanos em `true` e `false` por `--set` e por arquivo, e 3 combinações (`allowScripts` com `createNamespaces: false`, `allowHttp` com `httpAllow`, logs com `mountDockerContainers`).
+- AC9: `git diff 86c888e` não toca `charts/_library`, outros charts, `values/`, `.github/` nem o `Makefile`.
+- AC10: `helm package charts/aegis-agent` gera `aegis-agent-0.6.0.tgz` sem `tests/`.
+- V1: as mensagens saem como o D4 pede (caminho, valor entre aspas quando é texto, tipo e o que fazer). Texto é mostrado com no máximo 32 caracteres.
+- V2: **não se cumpre** (desvio 4).
+- V3: `helm template --skip-schema-validation -f` com `privileged: "false"` falha igual.
+
+### Mutações de controle (sem commit, cada uma restaurada)
+| # | Mutação | unittest | script |
+|---|---------|----------|--------|
+| M1 | tirar `agent.privileged` da lista | 8 falham | 7 falham |
+| M2 | tirar `agent.collectors.logs.enabled` da lista | 7 falham | 4 falham |
+| M3 | só recusar texto (`kindIs "string"`) | 11 falham (float64) | 11 falham (int64) |
+| M4 | aceitar nulo em `networkPolicy.enabled` | passa | 1 falha (`=null`) |
+| M5 | `mountDockerContainers` ausente vira erro | passa | 1 falha (caso do #76) |
+| M6 | booleano novo no `values.yaml` sem guarda (SAC6) | passa | 2 falham, com o caminho |
+| M7 | `include` do daemonset dentro do `else` do modo privilegiado | 1 falha (AC6) | passa |
+| M8 | tirar o `include` do `networkpolicy.yaml` | 1 falha (suíte dele) | passa |
+| M9 | tirar o `fail` do mapa pai que não é mapa | 3 falham | 2 falham |
+
+A M7 só derruba o caso do AC6: os casos de texto continuam falhando porque o `daemonset.yaml` inclui o `configmap.yaml` (`checksum/config`) antes do `if` do modo privilegiado, e a guarda do configmap roda ali. A M3 cai também no helm-unittest (float64), e não só no script, como a Task 4 previa.
+
+### Desvios da story
+1. **O `include` da guarda está na linha 1 dos 5 templates**, não só do `daemonset.yaml` (`configmap.yaml`, `rbac.yaml`, `networkpolicy.yaml` e `serviceaccount.yaml` ganharam uma linha). O item 8 vale para texto: a guarda do daemonset para o chart inteiro. Mas o Helm renderiza `serviceaccount.yaml`, `rbac.yaml` e `networkpolicy.yaml` antes do `daemonset.yaml` (ordem reversa por nome), e com um mapa pai que não é mapa (`--set networkPolicy=false`, `--set workflows=null`, `--set-string agent.collectors=x`) eles paravam num erro de template do Go antes da guarda, o que quebra o AC6. Com o `include` em todos, o primeiro template já falha com a mensagem do chart, seja qual for a ordem. Os `if` desses templates não mudam, e o diff do AC1 e do AC2 continua limpo.
+2. **`boolean_values_test.yaml` tem 6 suítes** separadas por `---`, não uma. O helm-unittest renderiza todos os templates da suíte e só mostra a falha no template onde o Helm parou. Os casos de falha ficam numa suíte com o `daemonset.yaml` (mais o `configmap.yaml` que ele inclui) e numa suíte para cada outro template; os booleanos válidos, numa suíte com os 5.
+3. **Helper `aegis-agent.shownValue`** no mesmo `_helpers.tpl`: mostra texto entre aspas (no máximo 32 caracteres), número com o tipo, e só o tipo de lista ou mapa. Assim a mensagem não repete um valor grande colado no lugar errado (SAC7).
+4. **V2 não se cumpre: o `helm lint` não falha.** Em modo lint, o Helm troca o `fail` por um `[INFO] Fail: ...` e passa ("1 chart(s) linted, 0 chart(s) failed"). Só o schema faria o lint falhar, e o Gate 2 (Q2) ficou sem schema. O README avisa que o lint não acusa o erro e que `template`, `install` e `upgrade` falham.
+5. **Mensagem do D4** com "any non-empty text or non-zero number as true", porque a mesma mensagem serve para número.
+6. **SAC7 sem `helm upgrade --dry-run`**: precisa de cluster, e o brief proíbe acesso a kubeconfig. Coberto com `helm template` e os values de um release simulado (V3); a HU293 (V7) já mostrou que um render que falha no upgrade não aplica nada.
+7. **Dois commits de RED**: o RED tem dois commits porque a primeira versão da suíte dependia da ordem de render do Helm (desvio 2). Os dois foram conferidos contra os templates de `main` antes do GREEN.
+
+### Para a validação no CI e no staging
+- O CI roda Helm 3.17.0; aqui foi o 3.19.0. A guarda usa só funções que existem nas duas versões (`hasKey`, `kindIs`, `splitList`, `slice`, `has`), e o awk do script é POSIX (rodou no awk do macOS; o CI usa o do Ubuntu).
+- O staging não usa o chart (item 13): nada a validar lá.
 
 ---
 
