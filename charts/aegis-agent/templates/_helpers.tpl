@@ -97,13 +97,14 @@ helpers read.
 {{/*
 ----------------------------------------------------------------------
 aegis-agent.shownValue — Internal. A value of the wrong type, for an error
-message: text quoted (at most 32 characters), a number with its type, and
-only the kind of a list or a map.
+message: text quoted (at most 32 characters, cut by character, never
+inside a multi-byte one), a number with its type, and only the kind of a
+list or a map.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis-agent.shownValue" -}}
 {{- if kindIs "string" . -}}
-{{- printf "%q (string)" (trunc 32 .) -}}
+{{- printf "%q (string)" (regexFind "(?s)^.{0,32}" .) -}}
 {{- else if or (kindIs "slice" .) (kindIs "map" .) -}}
 {{- printf "a %s" (kindOf .) -}}
 {{- else -}}
