@@ -723,6 +723,26 @@ tests:
       - failedTemplate:
           errorPattern: '^tolerateMasters must be a boolean \(true or false\), got a map'
 
+  # SAC7: runAsNonRoot may be left out or null (the library makes it true),
+  # but any other value fails in the guard, which never prints a map or more
+  # than 32 characters of text (the library message prints the whole value).
+  - it: refuses runAsNonRoot as a map without printing it
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext.runAsNonRoot:
+        apiKey: leak-me-123
+    asserts:
+      - failedTemplate:
+          errorPattern: '^podSecurityContext\.runAsNonRoot must be true or false, or left out, got a map\. '
+
+  - it: shows at most 32 characters of a runAsNonRoot text
+    template: templates/daemonset.yaml
+    set:
+      podSecurityContext.runAsNonRoot: abcdefghijklmnopqrstuvwxyz0123456789ABCD
+    asserts:
+      - failedTemplate:
+          errorPattern: '^podSecurityContext\.runAsNonRoot must be true or false, or left out, got "abcdefghijklmnopqrstuvwxyz012345" \(string\)\. '
+
   # AC7: the boolean guard runs first; the HU293 message for the 0.3.8
   # defaults does not change.
   - it: reports the text boolean before the root uid

@@ -166,20 +166,40 @@ if ! bool_paths=$(awk '
   echo "FAIL  could not list the booleans of charts/aegis-agent/values.yaml"
   exit 1
 fi
+# The guard's own lists of keys that may be left out ($optional: then
+# false) or also null ($nullable: then the library default).
+helpers=charts/aegis-agent/templates/_helpers.tpl
+# shellcheck disable=SC2016 # the $ of the template variables is literal
+optional_paths=$(sed -n 's/.*\$optional := list \(.*\) -}}.*/\1/p' "${helpers}" | tr -d '"' | tr ' ' '\n')
+# shellcheck disable=SC2016
+nullable_paths=$(sed -n 's/.*\$nullable := list \(.*\) -}}.*/\1/p' "${helpers}" | tr -d '"' | tr ' ' '\n')
+in_list() {
+  grep -qxF -- "$1" <<<"$2"
+}
 for path in ${bool_paths}; do
   re=${path//./\\.}
-  # runAsNonRoot is checked by the library, with its own message.
   expect_fail "agent: --set-string ${path}=false is refused" aegis-agent \
-    "${re} must be (a boolean \(true or false\), got \"false\"|true or false, got false) \(string\)" "" \
+    "${re} must be (a boolean \(true or false\)|true or false, or left out), got \"false\" \(string\)" "" \
     --set-string "${path}=false"
-  case "${path}" in
-    # Left out means false (#76); null means true (library, HU293).
-    agent.collectors.logs.mountDockerContainers | podSecurityContext.runAsNonRoot) continue ;;
-  esac
+  if in_list "${path}" "${optional_paths}" || in_list "${path}" "${nullable_paths}"; then
+    expect_render "agent: --set ${path}=null leaves it out" aegis-agent \
+      '^kind: DaemonSet$' \
+      --set "${path}=null"
+    continue
+  fi
   expect_fail "agent: --set ${path}=null is refused" aegis-agent \
     "${re} is missing or null: set it to true or false" "" \
     --set "${path}=null"
 done
+expect_render "agent: a null runAsNonRoot means true" aegis-agent \
+  '^ +runAsNonRoot: true$' \
+  --set podSecurityContext.runAsNonRoot=null
+expect_fail "agent: a runAsNonRoot map is refused without printing it" aegis-agent \
+  'podSecurityContext\.runAsNonRoot must be true or false, or left out, got a map\. ' 'leak-me-123' \
+  --set-json 'podSecurityContext.runAsNonRoot={"apiKey":"leak-me-123"}'
+expect_fail "agent: a long runAsNonRoot text is cut to 32 characters" aegis-agent \
+  'got "abcdefghijklmnopqrstuvwxyz012345" \(string\)' 'ABCD' \
+  --set-string podSecurityContext.runAsNonRoot=abcdefghijklmnopqrstuvwxyz0123456789ABCD
 for path in agent.privileged agent.collectors.logs.enabled workflows.allowScripts \
   agent.collectors.kubernetes tolerateMasters; do
   re=${path//./\\.}
