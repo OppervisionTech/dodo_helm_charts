@@ -23,13 +23,13 @@
 ### Deve
 - Padrão do chart igual ao que o `get.sh --mode k8s` instala: endpoint público com TLS, self-enrollment com o Secret `aegis-agent-credentials` e `verify_server: true` (D1, D2).
 - Recusar no render, com `fail` e mensagem clara, a combinação sem `tls.secretName` e sem `apiKey.secretName` fora de loopback (D3).
-- Nunca ser mais permissivo que o agent: o chart só aceita texto puro onde o agent também aceita (D4, depende da Q3).
+- Nunca ser mais permissivo que o agent: o chart só aceita texto puro onde o agent também aceita (D4; Q3 aprovada no Gate 2).
 - Tratar do mesmo jeito, no ConfigMap e no DaemonSet, nomes de Secret nulos ou que não são texto (D5).
 - Recusar endpoint com esquema (`https://`) ou sem porta, e `enrollment.endpoint` que não é HTTPS no self-enrollment (D6).
 - Upgrade com `--reuse-values` de release instalado com os padrões antigos falha fechado, apontando o `--reset-then-reuse-values` (D7).
 - Ajustar `values-staging.yaml` e `values-prod.yaml` do chart (D8).
 - Testes helm-unittest e casos novos no `scripts/render-checks.sh` (D10).
-- README com a nota de upgrade e a seção de instalação OCI corrigida; chart 0.6.0 (D9, D11).
+- README com a nota de upgrade e a seção de instalação OCI corrigida; chart 0.7.0 (D9, D11; Q5 aprovada no Gate 2, porque a HU313 entra antes com 0.6.0).
 
 ### Não faz parte desta HU
 - **Mudança no agent.** A recusa do agent (v0.3.0+) fica como está.
@@ -38,7 +38,7 @@
 - **Dica `--reuse-values` do `get.sh`** (card yQbqrJcW).
 - **Booleanos em texto** (HU313, card PV9td1eJ). O chart não tem value `tls.enabled`; esta HU não cria um (D12).
 - **Conferir se `enrollment.endpoint` combina com `agent.ingestorEndpoint`** (o `get.sh` recusa endpoint customizado sem enrollment explícito, `get.sh:212-229`). Uma combinação errada falha fechado na verificação TLS. Pode virar card se o dev quiser.
-- **Endpoint de produção.** A produção ainda não existe (ADR pendente). Ver Q4.
+- **Endpoint de produção.** A produção ainda não existe (ADR pendente). Q4 decidida no Gate 2: `values-prod.yaml` herda o padrão.
 - **Regra de egress da NetworkPolicy** (50051 e 443 continuam).
 
 ---
@@ -104,14 +104,14 @@
 | D1 | **Padrão do endpoint: `grpc.stg.dodo.oppervision.com.br:443`**, o mesmo do `get.sh` e do enrollment padrão do chart e do agent (Q2) | Um `helm install` sem flags passa a gerar a mesma config do `get.sh`. O comentário de `values.yaml:127-129` já dizia que esse é o endpoint de cliente. O padrão interno `aegis-ingestor:50051` não existe no cluster do cliente.<br>Quando a produção existir, a US de produção troca o padrão do `get.sh`, do agent e do chart juntos.<br>**Rejeitada:** manter `aegis-ingestor:50051` com TLS. O cliente não tem esse serviço; o agent faria o enrollment no staging e depois não conectaria | `values.yaml` |
 | D2 | **Padrão `apiKey.secretName: aegis-agent-credentials`** (`secretKey: api-key`), o nome que o `get.sh` cria. Mais o `fail` do D3 para quem esvaziar os dois Secrets (Q1) | Com o padrão, `helm lint`, o job `template`, o kubesec e as suítes continuam renderizando os padrões, agora com TLS. Sem o Secret, o pod fica em `CreateContainerConfigError` com "secret aegis-agent-credentials not found": erro claro, nada enviado.<br>O `secretKeyRef` continua obrigatório (sem `optional: true`): sem a chave, o pod não sobe.<br>**Rejeitada:** só `fail` com o padrão vazio. Medido (itens 16-20): o lint passa mesmo assim, mas o job `template` fica vermelho nos três ambientes, o kubesec deixa de escanear o agent em silêncio e 94 dos 98 casos de teste precisariam de `set` só para renderizar. Também quebra o `helm install` sem flags, que deveria funcionar com o Secret criado | `values.yaml`, `security_context_test.yaml` |
 | D3 | **Sem material de TLS fora de loopback, `fail`.** Os dois Secrets vazios (ou nulos, D5) com endpoint que não é loopback (D4) param o render. A mensagem cita o endpoint, os dois values, a recusa do agent 0.3.0+ e o `--reset-then-reuse-values`. Não cita nomes de Secret além do padrão, nem valores | Troca o CrashLoop por um erro no `helm install`/`upgrade`, antes de aplicar qualquer coisa. Substitui o guard de "in-cluster" (item 2), que aceitava o que o agent recusa | `templates/_helpers.tpl`, `configmap.yaml` |
-| D4 | **Texto puro só em loopback, e nunca mais largo que o agent** (Q3, recomendado). Loopback no chart: `localhost` exato, IPv4 `127.a.b.c` com octetos 0-255, `[::1]` ou `::1`. Qualquer outra forma (por exemplo `[0:0:0:0:0:0:0:1]`, `LOCALHOST`) é recusada, mesmo que o agent aceite | O conjunto do chart fica contido no do agent: o chart nunca gera algo que o agent recusa, e nunca libera algo que ele recusaria.<br>No pod (sem `hostNetwork`, item 15), loopback não sai do pod: nada vaza.<br>Mantém a receita de validação em k3s sem backend usada nas HU290 e HU293 (`localhost:50051`), que as próximas HUs do chart (HU313, R1ZKgh81) vão repetir.<br>**Alternativa (se o dev preferir na Q3):** remover o ramo de texto puro de vez; o template sai sempre com `tls.enabled: true`, e as validações locais passam a usar `tls.secretName` com um certificado autoassinado gerado na hora | `templates/_helpers.tpl` |
+| D4 | **Texto puro só em loopback, e nunca mais largo que o agent** (Q3, aprovado no Gate 2). Loopback no chart: `localhost` exato, IPv4 `127.a.b.c` com octetos 0-255, `[::1]` ou `::1`. Qualquer outra forma (por exemplo `[0:0:0:0:0:0:0:1]`, `LOCALHOST`) é recusada, mesmo que o agent aceite | O conjunto do chart fica contido no do agent: o chart nunca gera algo que o agent recusa, e nunca libera algo que ele recusaria.<br>No pod (sem `hostNetwork`, item 15), loopback não sai do pod: nada vaza.<br>Mantém a receita de validação em k3s sem backend usada nas HU290 e HU293 (`localhost:50051`), que as próximas HUs do chart (HU313, R1ZKgh81) vão repetir.<br>**Rejeitada no Gate 2 (Q3):** remover o ramo de texto puro de vez (o template sairia sempre com `tls.enabled: true`, e as validações locais passariam a usar `tls.secretName` com um certificado autoassinado gerado na hora) | `templates/_helpers.tpl` |
 | D5 | **Um helper decide o modo** (`aegis-agent.upstream`, retorna `static`, `enroll` ou `loopback`), chamado pelo ConfigMap. Nome de Secret nulo vale como vazio; valor que não é texto (bool, número, lista) dá `fail` com o nome do value. `agent.ingestorEndpoint` nulo ou que não é texto também dá `fail` | Para texto, `ne x ""` (ConfigMap) e `if x` (DaemonSet) concordam; para nulo, não (item 8). Tratando nulo como vazio e recusando os outros tipos, os dois arquivos ficam coerentes **sem mexer no `daemonset.yaml`**, que a HU313 também altera. O ConfigMap é sempre renderizado (e incluído pelo `checksum/config`), então o `fail` vale para o pod inteiro | `templates/_helpers.tpl`, `configmap.yaml` |
 | D6 | **Formato do endpoint e do enrollment, conferidos no render:**<br>- `agent.ingestorEndpoint` vazio, com `://` ou sem `:porta` numérica (1-65535) no fim: `fail`;<br>- host tirado com o último `:` (IPv6 entre colchetes funciona);<br>- no modo `enroll`, `enrollment.endpoint` precisa começar com `https://`, senão `fail` | São regras que o agent já aplica (item 12). No chart, viram erro no install em vez de CrashLoop. O parse atual por `splitList ":"` (item 2) estava errado para IPv6.<br>**Rejeitada:** copiar toda a validação do agent (por exemplo `@` e espaços). O agent continua sendo a barreira final; o chart só pega o que afeta o modo TLS | `templates/_helpers.tpl` |
 | D7 | **Upgrade, por caminho:**<br>- `get.sh`, qualquer modo: values explícitos, render igual (AC2);<br>- `helm upgrade` sem flags de release instalado com os padrões: pega os padrões novos e pede o Secret (antes: CrashLoop);<br>- `--reuse-values` de release com os padrões antigos: os padrões do 0.5.0 voltam (o Helm 3 junta os values do chart antigo e apaga os do novo, HU293 D8), o D3 dispara e nada é aplicado;<br>- quem usava ingestor interno com `tls.secretName` e o endpoint padrão: o endpoint passa a ser o público. A verificação TLS falha contra a CA privada e nada é enviado, mas o agent para de falar com o ingestor interno. O README pede `agent.ingestorEndpoint` explícito nesse caso | Nenhum caminho de upgrade gera texto puro. O único que muda o destino (o último) falha fechado e fica documentado. Nenhum value novo é criado, então o `--reuse-values` não cai em nil pointer | README, `tests/values/chart-0.5.0-defaults.yaml` (novo) |
-| D8 | **`values-staging.yaml`:** tirar `agent.ingestorEndpoint` e `enrollment.endpoint`, que passam a vir do padrão (staging atual). **`values-prod.yaml`:** tirar os dois também e dizer no cabeçalho que a produção ainda não existe e que o agent aponta para o staging até a US de produção (Q4) | Nenhum deploy usa esses arquivos (item 10), mas os testes os renderizam e eles servem de exemplo. Os dois apontavam para texto puro e para hosts que não existem.<br>No prod, um par endpoint/enrollment trocado (um de produção, outro de staging) faria o enrollment numa CA e a conexão em outra.<br>**Alternativa na Q4:** pôr os hosts da proposta de produção, comentados como "proposta, ADR pendente" | `values-staging.yaml`, `values-prod.yaml` |
-| D9 | **Documentação:** comentários de `values.yaml` (endpoint, `tls`, `apiKey`, coexistência sem "TLS disabled"); README com "Upgrade do `aegis-agent` para 0.6.0" (os caminhos do D7, criar o Secret antes do `helm install`, `--reset-then-reuse-values`, ingestor interno) e a seção OCI com GHCR, Secret e endpoint | O operador precisa saber, antes do upgrade, que o padrão passou a exigir o Secret. A seção OCI atual leva a uma instalação que não conecta (item 22) | `values.yaml`, `README.md` |
+| D8 | **`values-staging.yaml`:** tirar `agent.ingestorEndpoint` e `enrollment.endpoint`, que passam a vir do padrão (staging atual). **`values-prod.yaml`:** tirar os dois também e dizer no cabeçalho que a produção ainda não existe e que o agent aponta para o staging até a US de produção (Q4, aprovado no Gate 2) | Nenhum deploy usa esses arquivos (item 10), mas os testes os renderizam e eles servem de exemplo. Os dois apontavam para texto puro e para hosts que não existem.<br>No prod, um par endpoint/enrollment trocado (um de produção, outro de staging) faria o enrollment numa CA e a conexão em outra.<br>**Rejeitada no Gate 2 (Q4):** pôr os hosts da proposta de produção, comentados como "proposta, ADR pendente" | `values-staging.yaml`, `values-prod.yaml` |
+| D9 | **Documentação:** comentários de `values.yaml` (endpoint, `tls`, `apiKey`, coexistência sem "TLS disabled"); README com "Upgrade do `aegis-agent` para 0.7.0" (os caminhos do D7, criar o Secret antes do `helm install`, `--reset-then-reuse-values`, ingestor interno) e a seção OCI com GHCR, Secret e endpoint | O operador precisa saber, antes do upgrade, que o padrão passou a exigir o Secret. A seção OCI atual leva a uma instalação que não conecta (item 22) | `values.yaml`, `README.md` |
 | D10 | **Testes:**<br>- suíte nova `tests/upstream_tls_test.yaml` (AC1, AC3-AC7, SAC1-SAC4);<br>- `tests/values/chart-0.5.0-defaults.yaml` com os padrões antigos de upstream (AC5);<br>- `security_context_test.yaml:370-401`: o `env` do DaemonSet padrão ganha `DODO_API_KEY`;<br>- `scripts/render-checks.sh`: os nulos e tipos vindos de `--set` (helm-unittest apaga chaves nulas e só entrega float64), e a matriz do SAC1 com o Helm de verdade | Mesmo padrão da HU293 (D11 dela). O render-checks já roda no job `unittest` e no `make test` | `tests/`, `scripts/render-checks.sh` |
-| D11 | **Chart 0.5.0 → 0.6.0, `appVersion` igual** | O padrão muda de destino e passa a exigir um Secret; texto puro interno deixa de renderizar. Antes da 1.0, mudança que exige ação sobe o minor (HU293 D12). Se a HU313 publicar o 0.6.0 antes, esta vai para 0.7.0 (Dev Notes) | `Chart.yaml` |
+| D11 | **Chart → 0.7.0, `appVersion` igual** (Q5, aprovado no Gate 2) | O padrão muda de destino e passa a exigir um Secret; texto puro interno deixa de renderizar. Antes da 1.0, mudança que exige ação sobe o minor (HU293 D12). A HU313 entra antes com 0.6.0 (que ainda tem os padrões sem TLS), então esta vai para 0.7.0 e as mensagens e o README citam "0.6.0 or older" (Dev Notes). Agent anterior ao 0.3.0 com ingestor interno em texto puro não é suportado (Gate 2) | `Chart.yaml` |
 | D12 | **Sem value `tls.enabled` e sem dependência da HU313** | O TLS no chart deriva só dos Secrets e do endpoint. Um booleano novo seria mais um jeito de desligar o TLS e mais um booleano em texto para a HU313 validar | — |
 | D13 | **`helm-ci.yml` e `helm-publish.yml` não mudam** | Com o D2, os padrões renderizam. O lint que ignora `fail` (item 16) e o kubesec que pula em silêncio (item 18) são fraquezas do CI, mas não desta HU: ficam como observação para o Gate 2 | — |
 
@@ -154,12 +154,11 @@
 - **QUANDO** o endpoint é `aegis-ingestor:50051`, `aegis-ingestor.dodo.svc:50051`, `aegis-ingestor.dodo.svc.cluster.local:50051`, `10.0.0.5:50051`, `grpc.example.com:443`, `0.0.0.0:50051` ou `[::]:50051`
 - **ENTÃO** o render falha com a mensagem do D3, que cita o endpoint, `apiKey.secretName`, `tls.secretName` e `--reset-then-reuse-values`.
 
-### AC4 — Loopback (se a Q3 aprovar o D4)
+### AC4 — Loopback (D4, Q3 aprovada)
 - **DADO** os dois Secrets vazios
 - **QUANDO** o endpoint é `localhost:50051`, `127.0.0.1:50051`, `127.5.6.7:50051` ou `[::1]:50051`
 - **ENTÃO** renderiza com `tls.enabled: false`, caminhos vazios, `verify_server: true` e `enrollment_endpoint: ""`
 - **E** sem `DODO_API_KEY` no container.
-- Se a Q3 escolher a alternativa, esses endpoints falham como no AC3.
 
 ### AC5 — `--reuse-values` de um release com os padrões antigos
 - **DADO** `tests/values/chart-0.5.0-defaults.yaml` (`agent.ingestorEndpoint: aegis-ingestor:50051`, `apiKey.secretName: ""`, `tls.secretName: ""`)
@@ -194,16 +193,16 @@
 
 ### AC10 — Documentação
 - **ENTÃO** `values.yaml` não diz mais que os dois Secrets vazios desligam o TLS, explica o padrão do Secret e o loopback (ou a ausência dele);
-- **E** o README tem a seção de upgrade para 0.6.0 com os quatro caminhos do D7 e a seção OCI com GHCR, criação do Secret e endpoint.
+- **E** o README tem a seção de upgrade para 0.7.0 com os quatro caminhos do D7 e a seção OCI com GHCR, criação do Secret e endpoint.
 
 ### AC11 — Escopo
-- **ENTÃO** o chart vai para 0.6.0 com `appVersion` igual, e nenhum outro chart nem o `_library` muda.
+- **ENTÃO** o chart vai para 0.7.0 com `appVersion` igual, e nenhum outro chart nem o `_library` muda.
 
 ### AC12 — k3s local (feito pelo dev)
 - **DADO** um k3s descartável sem backend
 - **QUANDO** instalo o chart sem values
 - **ENTÃO** o pod fica em `CreateContainerConfigError` citando o Secret `aegis-agent-credentials`, sem CrashLoop do agent
-- **QUANDO** instalo com os dois Secrets vazios e `localhost:50051` (se a Q3 aprovar)
+- **QUANDO** instalo com os dois Secrets vazios e `localhost:50051` (D4)
 - **ENTÃO** o agent sobe sem "plaintext upstream"
 - **QUANDO** faço upgrade de um release 0.5.0 padrão com `--reuse-values`
 - **ENTÃO** o Helm falha com a mensagem do D3 e a revisão do release não muda.
@@ -278,7 +277,7 @@ Não mudam: `templates/daemonset.yaml` (D5), `networkpolicy.yaml`, `.github/work
 - **Chamada do helper**: `{{- $mode := include "aegis-agent.upstream" . }}` no topo do `agent.yaml`, no lugar das linhas 9-18.
 - **Testes de falha**: `failedTemplate` com `errorPattern` (`pod_security_context_test.yaml:124-147`). Values antigos em arquivo, como `tests/values/chart-0.3.8-defaults.yaml`.
 - **render-checks**: `expect_fail` e `expect_render` (`scripts/render-checks.sh:39-71`). Os nulos vão aqui, porque o helm-unittest apaga chaves nulas.
-- **Mensagem do D3, base:** `agent.ingestorEndpoint "<x>" needs TLS: set apiKey.secretName (self-enrollment; the default is aegis-agent-credentials) or tls.secretName. The agent (0.3.0 or newer) refuses plaintext outside loopback. Upgrading with --reuse-values from chart 0.5.0 or older brings back the old empty defaults: use --reset-then-reuse-values (Helm 3.14+).`
+- **Mensagem do D3, base:** `agent.ingestorEndpoint "<x>" needs TLS: set apiKey.secretName (self-enrollment; the default is aegis-agent-credentials) or tls.secretName. The agent (0.3.0 or newer) refuses plaintext outside loopback. Upgrading with --reuse-values from chart 0.6.0 or older brings back the old empty defaults: use --reset-then-reuse-values (Helm 3.14+).`
 
 ### NÃO fazer (anti-patterns)
 - NÃO criar value `tls.enabled`, `tls.insecure`, `verifyServer` ou parecido (D12, SAC2).
@@ -286,13 +285,13 @@ Não mudam: `templates/daemonset.yaml` (D5), `networkpolicy.yaml`, `.github/work
 - NÃO pôr `optional: true` no `secretKeyRef` da API key.
 - NÃO mexer no `daemonset.yaml`: a coerência vem do D5. Se for inevitável, avise antes (conflito com a HU313).
 - NÃO mudar o CI para esconder falha de render (D13).
-- NÃO pôr hosts de produção que ainda não existem sem a resposta da Q4.
+- NÃO pôr hosts de produção que ainda não existem (Q4: o prod herda o padrão).
 - NÃO imprimir na mensagem de erro o conteúdo de values além do endpoint.
 
 ### Rebase com a HU313 (card PV9td1eJ)
 - **Arquivos que devem conflitar:** `Chart.yaml` (`version`), `README.md` (seções de upgrade), `templates/_helpers.tpl` (os dois acrescentam no fim), `scripts/render-checks.sh` (os dois acrescentam casos), `tests/security_context_test.yaml` (caso do DaemonSet padrão) e, se a HU313 mexer nos booleanos dos coletores, `configmap.yaml`. Não há snapshots no repo (item 20).
 - **Como rebasear:** `git fetch origin && git rebase origin/main`. Em `_helpers.tpl` e `render-checks.sh`, manter os dois blocos. No README, uma seção por versão. No caso padrão do `security_context_test.yaml`, juntar as duas mudanças. Rodar de novo todas as suítes e o render-checks.
-- **Versão:** a publicação roda a cada merge no `main` e pula versão já publicada (item 19). Se a HU313 entrar antes com 0.6.0, esta vai para 0.7.0 (e o README e as mensagens que citam "0.5.0 or older" passam a "0.6.0 or older" no D3, porque o 0.6.0 da HU313 ainda terá os padrões sem TLS). Nunca reaproveitar uma versão já publicada: o merge passaria sem publicar nada.
+- **Versão:** a publicação roda a cada merge no `main` e pula versão já publicada (item 19). A HU313 entra antes com 0.6.0, então esta vai para 0.7.0 (Gate 2, Q5), e o README e as mensagens citam "0.6.0 or older" no D3, porque o 0.6.0 da HU313 ainda terá os padrões sem TLS. Se a ordem dos merges mudar, a versão e o texto voltam a ser conferidos no rebase. Nunca reaproveitar uma versão já publicada: o merge passaria sem publicar nada.
 - **Schema:** se a HU313 trouxer `values.schema.json`, `apiKey.secretName`, `tls.secretName` e `agent.ingestorEndpoint` entram como `string` aceitando `null`, ou o D5 deixa de valer para nulos. Ajustar os testes do AC6.
 - **Booleanos:** esta HU não cria nem lê booleano novo (D12). Não depende do helper da HU313.
 
@@ -320,13 +319,15 @@ Não mudam: `templates/daemonset.yaml` (D5), `networkpolicy.yaml`, `.github/work
 
 ## Perguntas para o Gate 2
 
-1. **`fail` só, ou padrão `apiKey.secretName: aegis-agent-credentials` mais `fail` para quem esvaziar?** Recomendo o padrão mais `fail` (D2, D3). Só `fail` deixa o job `template` vermelho, faz o kubesec pular o agent sem aviso e obriga 94 dos 98 testes a definirem Secret; o `helm lint` nem pega (item 16).
-2. **Padrão do endpoint `grpc.stg.dodo.oppervision.com.br:443`?** Recomendo sim (D1): é o do `get.sh` e casa com o enrollment padrão do chart e do agent. Na produção, a US de produção troca os três juntos.
-3. **Texto puro em loopback: manter só loopback (igual ao agent, D4) ou remover o ramo?** Recomendo manter só loopback, com a lista contida na do agent: não sai do pod e preserva a receita de validação local das HU290/HU293. Se preferir zero texto puro no template, as validações passam a usar `tls.secretName` com certificado autoassinado.
-4. **`values-prod.yaml`:** herdar o padrão (staging) com comentário, ou pôr os hosts da proposta de produção? Recomendo herdar (D8) até o ADR de produção ser aprovado.
-5. **Versão 0.6.0, minor?** Recomendo sim (D11). Quem roda agent antigo (< 0.3.0) com ingestor interno em texto puro perde esse caminho: confirmar que isso não é suportado.
-6. **Checagens de formato e tipo (D5, D6) nesta HU?** Recomendo sim: usam o mesmo helper e fecham os casos do item 8.
-7. **Observação, sem decisão nesta HU:** `helm lint` ignora `fail` e o kubesec do CI pula charts que não renderizam (itens 16 e 18). Vale um card de CI?
+> **Gate 2 aprovado em 2026-12-15 com as recomendações.** Decisão de cada pergunta no fim dela.
+
+1. **`fail` só, ou padrão `apiKey.secretName: aegis-agent-credentials` mais `fail` para quem esvaziar?** Recomendo o padrão mais `fail` (D2, D3). Só `fail` deixa o job `template` vermelho, faz o kubesec pular o agent sem aviso e obriga 94 dos 98 testes a definirem Secret; o `helm lint` nem pega (item 16). **Decisão:** padrão `aegis-agent-credentials` mais `fail` só quando os dois Secrets estão vazios fora de loopback.
+2. **Padrão do endpoint `grpc.stg.dodo.oppervision.com.br:443`?** Recomendo sim (D1): é o do `get.sh` e casa com o enrollment padrão do chart e do agent. Na produção, a US de produção troca os três juntos. **Decisão:** sim, igual ao do `get.sh`; os padrões mudam juntos na US de produção.
+3. **Texto puro em loopback: manter só loopback (igual ao agent, D4) ou remover o ramo?** Recomendo manter só loopback, com a lista contida na do agent: não sai do pod e preserva a receita de validação local das HU290/HU293. Se preferir zero texto puro no template, as validações passam a usar `tls.secretName` com certificado autoassinado. **Decisão:** texto puro só em loopback, com a lista nunca mais larga que a do agent.
+4. **`values-prod.yaml`:** herdar o padrão (staging) com comentário, ou pôr os hosts da proposta de produção? Recomendo herdar (D8) até o ADR de produção ser aprovado. **Decisão:** herda o padrão até o ADR de produção ser aprovado.
+5. **Versão 0.6.0, minor?** Recomendo sim (D11). Quem roda agent antigo (< 0.3.0) com ingestor interno em texto puro perde esse caminho: confirmar que isso não é suportado. **Decisão:** sobe o minor. Como a HU313 entra antes com 0.6.0, esta usa **0.7.0** e as mensagens citam "0.6.0 or older". Agent anterior ao 0.3.0 com ingestor interno em texto puro não é suportado.
+6. **Checagens de formato e tipo (D5, D6) nesta HU?** Recomendo sim: usam o mesmo helper e fecham os casos do item 8. **Decisão:** entram nesta HU.
+7. **Observação, sem decisão nesta HU:** `helm lint` ignora `fail` e o kubesec do CI pula charts que não renderizam (itens 16 e 18). Vale um card de CI? **Decisão:** card de CI criado (zhoP6cXS), fora desta HU.
 
 ---
 
@@ -338,3 +339,4 @@ Não mudam: `templates/daemonset.yaml` (D5), `networkpolicy.yaml`, `.github/work
 - **HU313** (card PV9td1eJ): booleanos do mesmo chart, em paralelo. Ver "Rebase com a HU313".
 - **rBJ7TMo3**: imagem padrão em conta pessoal; não muda aqui.
 - **yQbqrJcW**: dica de `--reuse-values` do `get.sh`. Releases do `get.sh` passam pelo D3 com `--reuse-values`, porque têm os values explícitos.
+- **Gate 2** (2026-12-15): aprovado com as recomendações (Q1-Q7). Versão 0.7.0 porque a HU313 entra antes com 0.6.0; mensagens citam "0.6.0 or older". Card de CI zhoP6cXS criado para a Q7. Antes da implementação, `gh/main` conferido: continua em `86c888e`, sem rebase.
