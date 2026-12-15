@@ -127,7 +127,10 @@ env:
   DODO_QUERY_JWT_AUDIENCE: dodo_query_api
   # Usado para verificar membership real (organization_members) antes de
   # aceitar o header X-Org-ID como fallback para JWTs sem claim org_id.
-  DODO_QUERY_PORTAL_INTERNAL_URL: "http://aegis-portal.dodo.svc.cluster.local:3000"
+  # A rota /api/internal/membership vive no portal-bff (HU294); o portal
+  # (Next.js) não responde mais por ela. A chave é PORTAL_MEMBERSHIP_SERVICE_KEY
+  # (secrets.appCredentials), que abre só essa rota.
+  DODO_QUERY_PORTAL_INTERNAL_URL: "http://aegis-portal-bff:8081"
   # Retenção por plano (HU monetização, Fase 8): limita o intervalo das
   # consultas de logs/traces/métricas à retenção do plano da org, lida do
   # portal_bff (GET /api/internal/entitlements/:orgId). off | shadow | enforce.
@@ -198,14 +201,16 @@ networkPolicy:
     - ports:
         - protocol: TCP
           port: 443  # GitHub API (token verification for GitHub integration)
-    - ports:
+    # Só o pod do portal-bff, na 8081: membership (DODO_QUERY_PORTAL_INTERNAL_URL)
+    # e entitlements (DODO_QUERY_ENTITLEMENTS_URL). Sem saída para o portal
+    # (3000/3001): o query-api não o chama mais.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: aegis-portal-bff
+      ports:
         - protocol: TCP
-          port: 3000  # aegis-portal service port (DODO_QUERY_PORTAL_INTERNAL_URL)
-        - protocol: TCP
-          port: 3001  # aegis-portal container port (Cilium avalia pós-DNAT)
-    - ports:
-        - protocol: TCP
-          port: 8081  # aegis-portal-bff (entitlements — DODO_QUERY_ENTITLEMENTS_URL)
+          port: 8081
 
 tolerations: []
 nodeSelector: {}
