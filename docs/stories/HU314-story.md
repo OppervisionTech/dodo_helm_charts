@@ -491,3 +491,16 @@ As 13 mutações da primeira rodada continuam valendo: as guardas delas não mud
 - **rBJ7TMo3**: imagem padrão em conta pessoal; não muda aqui.
 - **yQbqrJcW**: dica de `--reuse-values` do `get.sh`. Releases do `get.sh` passam pelo D3 com `--reuse-values`, porque têm os values explícitos.
 - **Gate 2** (2026-12-15): aprovado com as recomendações (Q1-Q7). Versão 0.7.0 porque a HU313 entra antes com 0.6.0; mensagens citam "0.6.0 or older". Card de CI zhoP6cXS criado para a Q7. Antes da implementação, `gh/main` conferido: continua em `86c888e`, sem rebase.
+
+## Rebase sobre a HU313 (2026-12-15)
+
+- Base: `main` em `4146299` (HU313, #77, chart 0.6.0 publicado). A branch foi rebaseada commit a commit.
+- Conflitos só de acréscimo:
+  - `scripts/render-checks.sh`: ficaram os blocos das duas HUs;
+  - `charts/aegis-agent/Chart.yaml`: ficou a 0.7.0.
+- A árvore final é igual à da cópia combinada testada antes do Gate 3. A única diferença é a linha nova abaixo.
+- A checagem nova da HU313 (caminhos `.Values` lidos em condição) acusou o `.Values.enrollment` do helper `aegis-agent.upstream`. O `enrollment` entrou em `NON_BOOLEANS`: o script falhou sem a linha (RED) e passou com ela.
+- Depois do rebase:
+  - `helm unittest charts/aegis-agent`: 320/320;
+  - `./scripts/render-checks.sh`: todos passam;
+  - `helm lint --strict`, `shellcheck` e `yamllint`: limpos.
