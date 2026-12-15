@@ -177,11 +177,17 @@ recebido e o que fazer, por exemplo:
 
 ```
 agent.privileged must be a boolean (true or false), got "false" (string). ...
-agent.privileged is missing or null: set it to true or false. ...
+agent.privileged is missing or null: set it to true or false; deleting a null line is not enough. ...
 ```
 
-A única chave que pode faltar é `agent.collectors.logs.mountDockerContainers`,
-que vale `false` quando ausente.
+Exceções:
+
+- `agent.collectors.logs.mountDockerContainers` pode faltar, ou vir nulo
+  (`--set ...=null` tira a chave), e então vale `false`.
+- `podSecurityContext.runAsNonRoot` pode faltar ou vir nulo, e então vale
+  `true` (desde o 0.4.0). Qualquer outro valor que não seja booleano falha.
+- Num arquivo de values, `yes`, `no`, `on`, `off`, `y` e `n` sem aspas já são
+  booleanos para o YAML que o Helm lê, e passam. Prefira `true` e `false`.
 
 #### Como achar e corrigir
 
@@ -191,9 +197,22 @@ que vale `false` quando ausente.
   `false` sem aspas no arquivo de values.
 - Argo CD: parâmetro do Helm sem `forceString: true`. Terraform
   (`helm_release`): bloco `set` sem `type = "string"`.
-- Se a release já tem o texto nos values, passe o booleano de novo no
-  `helm upgrade` (por exemplo, `--set agent.privileged=false`), ou use
-  `--reset-then-reuse-values` com os seus values corrigidos.
+- Se a release já tem o texto ou o nulo nos values, mantenha os values dela e
+  passe o booleano no mesmo comando (Helm 3.14 ou mais novo):
+
+  ```bash
+  helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values \
+    --set agent.privileged=<true ou false>
+  ```
+
+  Um `--set` para cada value com erro. **Sem `--reuse-values` ou
+  `--reset-then-reuse-values`, o `helm upgrade` descarta os values da release**
+  e instala com os padrões do chart: o agent perde, por exemplo, o
+  `apiKey.secretName` e o endpoint, e para de enviar dados, mesmo com o
+  `--wait` verde. Quem guarda os values num arquivo (GitOps) corrige o arquivo
+  e usa `-f` como sempre.
+- Para um value nulo, apagar a linha do `null` não basta: a release antiga
+  continua sem a chave. Ponha `true` ou `false`.
 - Quando o render falha, nada é aplicado no cluster, e os pods atuais
   continuam rodando.
 - O `helm lint` não acusa o erro: em modo lint, o Helm só mostra

@@ -1,6 +1,9 @@
-# Booleans in this chart are true or false only: no quotes, no
-# --set-string, no null. Text, numbers and null fail the render (a template
-# reads any non-empty text, "false" included, as true).
+# Booleans in this chart are true or false: no quotes, no --set-string, no
+# null. Text, numbers and null fail the render (a template reads any
+# non-empty text, "false" included, as true). Exceptions: a missing or null
+# agent.collectors.logs.mountDockerContainers is false, and a missing or null
+# podSecurityContext.runAsNonRoot is true. Unquoted yes, no, on, off, y and n
+# are booleans to YAML too; prefer true and false.
 nameOverride: ""
 fullnameOverride: ""
 component: agent
