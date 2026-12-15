@@ -311,6 +311,12 @@ Não mudam: `templates/daemonset.yaml` (D5), `networkpolicy.yaml`, `.github/work
 
 ### k3s local (dev)
 - AC12, com cluster descartável e sem backend. Sem API key real: o padrão não deve fazer enrollment de verdade no staging.
+- **Roteiro** (a partir da raiz do repo, na branch; namespace `aegis-agent`):
+  1. **Padrão sem Secret:** `helm install a charts/aegis-agent -n aegis-agent --create-namespace`. Esperado: `kubectl -n aegis-agent get pods` em `CreateContainerConfigError`, e `kubectl -n aegis-agent describe pod` com `secret "aegis-agent-credentials" not found`. Sem CrashLoop e sem log do agent (o container nem sobe).
+  2. **Loopback sem Secret:** `helm upgrade a charts/aegis-agent -n aegis-agent --set apiKey.secretName= --set agent.ingestorEndpoint=localhost:50051`. Esperado: `kubectl -n aegis-agent get cm a-aegis-agent -o yaml` com `enabled: false` e `verify_server: true`; os logs do agent sem "plaintext upstream" (erros de conexão em `localhost:50051` são esperados, não há backend). `helm uninstall a -n aegis-agent` no fim.
+  3. **`--reuse-values` de um release 0.5.0 padrão:** extraia o chart do `main` antigo (`git archive 86c888e charts | tar -x -C <dir>` e `helm dependency build --skip-refresh <dir>/charts/aegis-agent`) e instale com os padrões: `helm install a <dir>/charts/aegis-agent -n aegis-agent` (o pod entra em CrashLoop com "plaintext upstream", que é o bug). Depois `helm upgrade a charts/aegis-agent -n aegis-agent --reuse-values`. Esperado: o Helm falha com `agent.ingestorEndpoint "aegis-ingestor:50051" needs TLS ... --reset-then-reuse-values`, e `helm history a -n aegis-agent` continua com uma revisão só (SAC6).
+  4. **Opcional:** `helm upgrade a charts/aegis-agent -n aegis-agent --reset-then-reuse-values`. Esperado: revisão 2, pod em `CreateContainerConfigError` pelo Secret, como no passo 1.
+  5. Apagar o cluster.
 
 ### Staging
 - Nada. O staging não usa este chart (o DaemonSet do agent vem do `dodo_gitops`).
@@ -330,6 +336,69 @@ Não mudam: `templates/daemonset.yaml` (D5), `networkpolicy.yaml`, `.github/work
 7. **Observação, sem decisão nesta HU:** `helm lint` ignora `fail` e o kubesec do CI pula charts que não renderizam (itens 16 e 18). Vale um card de CI? **Decisão:** card de CI criado (zhoP6cXS), fora desta HU.
 
 ---
+
+## Resultado da implementação (2026-12-15, até o Gate 3)
+
+Branch `fix/HU314-chart-tls-default`, sobre `gh/main` `86c888e` (conferido antes de começar: não andou, sem rebase). Nada foi publicado: sem push, sem PR.
+
+### Commits
+- `f47c154` docs(HU314): Gate 2 aprovado com as recomendações
+- `4718b9f` test(HU314): upstream com TLS por padrão e sem texto puro fora de loopback (RED)
+- `ecf0f55` fix(HU314): helper aegis-agent.upstream decide o modo TLS e recusa texto puro fora de loopback
+- `e48c140` fix(HU314): padrão do aegis-agent com TLS e self-enrollment, igual ao get.sh
+- `dd886bb` docs(HU314): upgrade do aegis-agent para 0.7.0 e instalação OCI pelo GHCR
+- `9ee868d` chore(HU314): aegis-agent 0.7.0
+- este commit: docs(HU314) com este resultado
+
+### Testes
+- **RED** (`4718b9f` sobre os templates do `main`): `helm unittest charts/aegis-agent` com 58 falhas na suíte nova e o caso padrão do `security_context_test.yaml`; passavam só os 5 casos que fixam o que não pode mudar (flags do `get.sh` e TLS estático). `scripts/render-checks.sh` com 140 falhas, entre elas a matriz pegando o bug do item 8 (com `tls.secretName=null`, ConfigMap em TLS estático sem o volume `tls` no DaemonSet).
+- **GREEN:** `helm unittest charts/aegis-agent`: **160/160** em 6 suítes (98 antigos + 62 da `upstream_tls_test.yaml`). `scripts/render-checks.sh`: **199 ok** (15 antigos + 8 de nulos, tipos e SAC5 + 176 da matriz do SAC1: 22 endpoints x 8 combinações de Secrets). `make test`: verde.
+- **Lint:** `helm lint charts/aegis-agent` e `--strict`, também com `-f values-staging.yaml` e `-f values-prod.yaml`: 0 falhas (só o INFO de ícone). `yamllint -c .yamllint.yml charts/ values/`: 0 erros. `shellcheck scripts/render-checks.sh`: limpo.
+- **Validação local (AC8):** loop do job `template` em dev, qa e prod: renderiza, 13563 bytes, `address: "grpc.stg.dodo.oppervision.com.br:443"`. `helm template` com os padrões (entrada do kubesec): não vazio, TLS ligado. O kubesec não está instalado aqui: fica para o CI.
+- **AC2:** render do `main` (`86c888e`) e da branch com as flags do `get.sh`, com e sem `tls.secretName`, só de `configmap.yaml` e `daemonset.yaml`: o diff é o rótulo `helm.sh/chart` e o `checksum/config`. Com o `Chart.yaml` do `main` trocado para 0.7.0 numa cópia, o `checksum/config` fica igual e sobra só `aegisops.io/deploy-timestamp`, que muda a cada render (não é desta HU).
+- **AC11:** `git diff --stat gh/main..HEAD` só com os arquivos de "Arquivos Envolvidos"; `daemonset.yaml`, workflows, `_library` e outros charts intactos.
+
+### Mutações de controle (todas mortas; nenhuma commitada)
+- M1 regex de 127.x sem a âncora final: 2 casos do unittest e 8 render checks falham.
+- M2 loopback por `contains "localhost"`: 4 e 12.
+- M3 sem o `fail` do D3: 21 e 69.
+- M4 nulo não vira vazio: 67 render checks (o helm-unittest não entrega nulo, como previsto no D10).
+- M5 sem a checagem de tipo dos Secrets: 5 e 3.
+- M6 `verify_server` dependendo do modo: 6 e 20.
+- M7 sem exigir `https://` no enrollment: 5 e 2.
+- M8 sem a faixa de porta 1-65535: 2 casos do unittest.
+- M9 aceitando esquema no endpoint: 1 caso do unittest.
+- M10 padrão de `apiKey.secretName` vazio: 102 falhas e 61 erros no unittest, 31 render checks.
+- M11 octeto frouxo (`[0-9]{1,3}`): 2 e 8.
+- M12 colchetes tirados antes de comparar (`[localhost]` viraria loopback): 1 e 4.
+- M13 tipo do endpoint não conferido: 3 e 1.
+
+### ACs e SACs
+- AC1: "renders TLS with self-enrollment and the public endpoint by default" (com o elemento exato do `env`, sem `optional`) e o caso padrão do `security_context_test.yaml`.
+- AC2: validação acima, mais os 2 casos "with the get.sh flags".
+- AC3: 7 casos "refuses ... without a TLS Secret" e a matriz.
+- AC4: 5 casos "renders plaintext for ..." (`localhost`, `127.0.0.1`, `127.5.6.7`, `[::1]`, `::1`), com `verify_server: true`, `enrollment_endpoint: ""`, sem `DODO_API_KEY` e sem volume `tls`.
+- AC5: "refuses the upstream values of chart 0.5.0 ...".
+- AC6: 8 casos de tipo no unittest; nulos, int64 e bool de `--set` no render-checks; a matriz confere que ConfigMap e DaemonSet concordam no modo.
+- AC7: 10 casos de formato e 5 de enrollment; TLS estático e loopback ignoram o enrollment.
+- AC8, AC11: validação acima. AC9: "renders TLS with the staging/prod values" e as suítes de identidade e security context que usam esses arquivos.
+- AC10: `values.yaml` e README (`dd886bb`). AC12: roteiro em "k3s local (dev)", pendente com o dev.
+- SAC1: matriz do render-checks. SAC2: `verify_server: true` literal; casos "keeps verify_server ... look-alike" (`tls.enabled`, `tls.verifyServer`, `tls.verify_server`, `tls.insecure`, `verifyServer` não mudam nada). SAC3: 14 casos no unittest e os quase-loopback da matriz. SAC4: `notExists hostNetwork` nos casos de loopback, mais os testes antigos. SAC5: `DODO_API_KEY` só como `secretKeyRef` (AC1) e 2 render checks que conferem que o erro não imprime um nome de Secret nem o userinfo de uma URL. SAC6: AC5 no render; o `helm upgrade` de verdade fica no AC12.
+
+### Desvios e detalhes
+- **Casos de `failedTemplate` usam `templates/daemonset.yaml`.** O Helm atribui o `fail` do ConfigMap ao `daemonset.yaml:29` (item 9), e o helm-unittest não vê falha no `configmap.yaml`. O commit RED foi corrigido localmente uma vez (antes do GREEN) por isso.
+- **`[0:0:0:0:0:0:0:1]:50051` só no render-checks.** O render falha certo, mas o helm-unittest não liga ao template uma mensagem de erro com `:0:0`. O caso está na matriz do SAC1.
+- **O comentário renderizado do `agent.yaml` não mudou** ("neither set -> TLS disabled"), para o AC2 sair sem diff. Continua verdadeiro (sem Secret, só renderiza em loopback), e a explicação nova está num comentário de template, que não renderiza.
+- **Loopback mais estrito que o agent, como pede o D4:** `[127.0.0.1]:50051` e `127.0.0.01` são recusados (o agent aceita o primeiro); `::1:50051` é aceito, como no agent. Host vazio (`:50051`) e porta com mais de 5 dígitos caem na mensagem de `host:port`.
+- **Arquivo `chart-0.5.0-defaults.yaml`** mantém o nome da story, embora as mensagens citem "0.6.0 or older": os padrões de upstream do 0.6.0 da HU313 são os mesmos.
+- **README:** a seção OCI também deixou de dizer que a publicação é manual (é a cada merge no `main`, item 19). No `values-staging.yaml`, o comentário sobre o host de enrollment saiu junto com o value.
+- Nenhum arquivo fora da lista foi alterado.
+
+### Riscos residuais e pendências
+- **Rebase com a HU313:** conflitos esperados em `Chart.yaml`, README, `_helpers.tpl`, `render-checks.sh` e no caso padrão do `security_context_test.yaml` (Dev Notes). Se a HU313 trouxer `values.schema.json`, os três values entram como `string` aceitando `null`. Se a ordem dos merges mudar, a versão e o "0.6.0 or older" voltam a ser conferidos.
+- **CI:** o kubesec e o job `template` com Helm 3.17 rodam só no CI; aqui foi Helm 3.19.
+- **AC12** (k3s) com o dev. O staging não usa este chart (nada a validar lá).
+- Endpoint com espaço ou `@` no meio continua passando no render com TLS e é recusado pelo agent (D6, rejeitado copiar todas as regras).
 
 ## Story History
 
