@@ -1,0 +1,1072 @@
+# HU314: the agent (0.3.0 or newer) refuses a plaintext upstream outside
+# loopback. The chart renders TLS by default (self-enrollment with the
+# Secret get.sh creates), keeps plaintext for loopback only, and fails the
+# render for everything else. Nulls and values from --set (int64, bool) are
+# in scripts/render-checks.sh, which also runs the SAC1 matrix.
+# daemonset.yaml includes configmap.yaml (checksum/config), so a failure of
+# the ConfigMap is reported on the DaemonSet: failedTemplate cases use it.
+suite: aegis-agent upstream TLS (HU314)
+templates:
+  - templates/configmap.yaml
+  - templates/daemonset.yaml
+tests:
+  # AC1
+  - it: renders TLS with self-enrollment and the public endpoint by default
+    asserts:
+      - matchRegex: &defaultAddress
+          path: data["agent.yaml"]
+          pattern: '(?m)^  address: "grpc\.stg\.dodo\.oppervision\.com\.br:443"$'
+        template: templates/configmap.yaml
+      - matchRegex: &enrollTls
+          path: data["agent.yaml"]
+          pattern: "(?m)^tls:\\n  enabled: true\\n  \
+            ca_cert_path: \"/var/lib/aegis-agent/certs/ca\\.pem\"\\n  \
+            client_cert_path: \"/var/lib/aegis-agent/certs/agent\\.pem\"\\n  \
+            client_key_path: \"/var/lib/aegis-agent/certs/agent-key\\.pem\"\\n  \
+            verify_server: true$"
+        template: templates/configmap.yaml
+      - matchRegex: &defaultEnrollment
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://api\.stg\.dodo\.oppervision\.com\.br/v1/enroll"$'
+        template: templates/configmap.yaml
+      # The exact element: secretKeyRef without optional.
+      - contains: &apiKeyEnv
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DODO_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: aegis-agent-credentials
+                key: api-key
+        template: templates/daemonset.yaml
+      - notExists: &noTlsVolume
+          path: spec.template.spec.volumes[?(@.name == "tls")]
+        template: templates/daemonset.yaml
+      # Review item 6: the rendered comments no longer say both Secrets
+      # empty turn TLS off.
+      - notMatchRegex:
+          path: data["agent.yaml"]
+          pattern: 'TLS disabled'
+        template: templates/configmap.yaml
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  listen: "0\.0\.0\.0:9090"$'
+        template: templates/configmap.yaml
+
+  # AC2: the flags get.sh --mode k8s passes (placeholders for the hosts).
+  - it: renders self-enrollment with the get.sh flags
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      apiKey.secretName: aegis-agent-credentials
+      apiKey.secretKey: api-key
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  address: "ingest\.example\.com:443"$'
+        template: templates/configmap.yaml
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://enroll\.example\.com/v1/enroll"$'
+        template: templates/configmap.yaml
+      - contains: *apiKeyEnv
+        template: templates/daemonset.yaml
+
+  - it: renders the static TLS secret with the get.sh flags and DODO_TLS_SECRET
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      apiKey.secretName: aegis-agent-credentials
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+      tls.secretName: agent-tls
+    asserts: &staticAsserts
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: "(?m)^tls:\\n  enabled: true\\n  \
+            ca_cert_path: \"/etc/aegis/tls/ca\\.crt\"\\n  \
+            client_cert_path: \"/etc/aegis/tls/tls\\.crt\"\\n  \
+            client_key_path: \"/etc/aegis/tls/tls\\.key\"\\n  \
+            verify_server: true$"
+        template: templates/configmap.yaml
+      - matchRegex: &noEnrollment
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: ""$'
+        template: templates/configmap.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tls
+            secret:
+              secretName: agent-tls
+        template: templates/daemonset.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: tls
+            mountPath: /etc/aegis/tls
+            readOnly: true
+        template: templates/daemonset.yaml
+      - notContains: &noApiKeyEnv
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DODO_API_KEY
+          any: true
+        template: templates/daemonset.yaml
+
+  # AC6 (strings): the static secret wins over the default API key Secret,
+  # in the ConfigMap and in the DaemonSet alike.
+  - it: uses the static TLS secret over the default API key Secret
+    set:
+      tls.secretName: agent-tls
+    asserts: *staticAsserts
+
+  # AC3: no TLS material outside loopback
+  - it: refuses aegis-ingestor:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'aegis-ingestor:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis\-ingestor:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses aegis-ingestor.dodo.svc:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'aegis-ingestor.dodo.svc:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis\-ingestor\.dodo\.svc:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses aegis-ingestor.dodo.svc.cluster.local:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'aegis-ingestor.dodo.svc.cluster.local:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis\-ingestor\.dodo\.svc\.cluster\.local:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses 10.0.0.5:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '10.0.0.5:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "10\.0\.0\.5:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses grpc.example.com:443 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:443'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:443" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses 0.0.0.0:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '0.0.0.0:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "0\.0\.0\.0:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses [::]:50051 without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '[::]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\[::\]:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  # AC4, SAC2, SAC4: plaintext on loopback only, inside the pod
+  - it: renders plaintext for localhost:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: 'localhost:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: &loopbackAsserts
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: "(?m)^tls:\\n  enabled: false\\n  \
+            ca_cert_path: \"\"\\n  \
+            client_cert_path: \"\"\\n  \
+            client_key_path: \"\"\\n  \
+            verify_server: true$"
+        template: templates/configmap.yaml
+      - matchRegex: *noEnrollment
+        template: templates/configmap.yaml
+      - notContains: *noApiKeyEnv
+        template: templates/daemonset.yaml
+      - notExists: *noTlsVolume
+        template: templates/daemonset.yaml
+      - notExists:
+          path: spec.template.spec.hostNetwork
+        template: templates/daemonset.yaml
+
+  - it: renders plaintext for 127.0.0.1:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: '127.0.0.1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: *loopbackAsserts
+
+  - it: renders plaintext for 127.5.6.7:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: '127.5.6.7:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: *loopbackAsserts
+
+  - it: renders plaintext for [::1]:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: '[::1]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: *loopbackAsserts
+
+  - it: renders plaintext for ::1:50051 without a TLS Secret
+    set:
+      agent.ingestorEndpoint: '::1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts: *loopbackAsserts
+
+  # A loopback endpoint with a Secret still gets TLS.
+  - it: keeps TLS on a loopback endpoint with the API key Secret
+    set:
+      agent.ingestorEndpoint: localhost:50051
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - contains: *apiKeyEnv
+        template: templates/daemonset.yaml
+
+  # AC5: helm upgrade --reuse-values from a release with the old defaults
+  - it: refuses the upstream values of chart 0.5.0 with a pointer to --reset-then-reuse-values
+    template: templates/daemonset.yaml
+    values:
+      - values/chart-0.5.0-defaults.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis-ingestor:50051" needs TLS: .*from chart 0\.6\.0 or older .*use --reset-then-reuse-values'
+
+  - it: refuses --reuse-values of the 0.5.0 staging values (old defaults underneath)
+    template: templates/daemonset.yaml
+    values:
+      - values/chart-0.5.0-defaults.yaml
+      - values/chart-0.5.0-values-staging.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis-ingestor:50051" needs TLS: '
+
+  # Review item 1: an API key Secret on the old in-cluster default, with the
+  # old default enrollment underneath (--reuse-values).
+  - it: refuses --reuse-values of 0.5.0 with only an API key Secret set
+    template: templates/daemonset.yaml
+    values:
+      - values/chart-0.5.0-defaults.yaml
+    set:
+      apiKey.secretName: agent-api-key
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "aegis-ingestor:50051" is not the default endpoint, but enrollment\.endpoint is still the default one'
+
+  # The old 0.5.0 environment files over the new defaults name both
+  # endpoints, so their own pair is kept (with TLS and the API key Secret).
+  - it: keeps the pair of the 0.5.0 staging values over the new defaults
+    values:
+      - values/chart-0.5.0-values-staging.yaml
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  address: "aegis-ingestor:50051"$'
+        template: templates/configmap.yaml
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://api\.staging\.oppervision\.com\.br/v1/enroll"$'
+        template: templates/configmap.yaml
+
+  - it: keeps the pair of the 0.5.0 prod values over the new defaults
+    values:
+      - values/chart-0.5.0-values-prod.yaml
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://api\.oppervision\.com\.br/v1/enroll"$'
+        template: templates/configmap.yaml
+
+  # Review item 1: a custom endpoint with the default enrollment endpoint
+  # would send the API key to the staging enrollment (get.sh refuses it).
+  - it: refuses a custom endpoint with the default enrollment endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "ingest\.example\.com:443" is not the default endpoint, but enrollment\.endpoint is still the default one'
+
+  - it: refuses a custom endpoint and API key Secret with the default enrollment endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: aegis-ingestor.dodo.svc:50051
+      apiKey.secretName: agent-api-key
+    asserts:
+      - failedTemplate:
+          errorPattern: 'is not the default endpoint, but enrollment\.endpoint is still the default one.* --set enrollment\.endpoint=https://'
+
+  - it: refuses a loopback endpoint with the default enrollment endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: localhost:50051
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost:50051" is not the default endpoint, but enrollment\.endpoint is still the default one'
+
+  - it: accepts a custom endpoint with its own enrollment endpoint
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+
+  - it: accepts the default endpoint with another enrollment endpoint
+    set:
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+
+  - it: does not check the pair with the static TLS secret
+    set:
+      agent.ingestorEndpoint: ingest.example.com:443
+      tls.secretName: agent-tls
+    asserts: *staticAsserts
+
+
+  # AC6: values that are not text (the hint names --set-string)
+  - it: refuses a bool tls.secretName
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName must be a string.*got bool.*--set-string'
+
+  - it: refuses a float64 tls.secretName
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName must be a string.*got float64.*--set-string'
+
+  - it: refuses a map tls.secretName
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: {a: b}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName must be a string.*got map.*--set-string'
+
+  - it: refuses a bool apiKey.secretName
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: false
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName must be a string.*got bool.*--set-string'
+
+  - it: refuses a slice apiKey.secretName
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: [agent-api-key]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName must be a string.*got slice.*--set-string'
+
+  - it: refuses a bool agent.ingestorEndpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint must be a string.*got bool'
+
+  - it: refuses a float64 agent.ingestorEndpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 50051
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint must be a string.*got float64'
+
+  - it: refuses a slice agent.ingestorEndpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: [localhost:50051]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint must be a string.*got slice'
+
+  # Review item 5: tls and apiKey themselves (null is in render-checks)
+  - it: refuses a bool tls
+    template: templates/daemonset.yaml
+    set:
+      tls: false
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls must be a map \(with secretName\), got bool'
+
+  - it: refuses a string tls
+    template: templates/daemonset.yaml
+    set:
+      tls: agent-tls
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls must be a map \(with secretName\), got string'
+
+  - it: refuses a slice tls
+    template: templates/daemonset.yaml
+    set:
+      tls: [agent-tls]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls must be a map \(with secretName\), got slice'
+
+  - it: refuses a string apiKey
+    template: templates/daemonset.yaml
+    set:
+      apiKey: x
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey must be a map \(with secretName\), got string'
+
+  - it: refuses a bool apiKey
+    template: templates/daemonset.yaml
+    set:
+      apiKey: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey must be a map \(with secretName\), got bool'
+
+  # Review item 5: the DaemonSet writes Secret names unquoted, so only a
+  # DNS-1123 name that YAML keeps as text is used. A Secret named null,
+  # true or 123 needs a new name.
+  - it: 'refuses the Secret name ''null'' in tls.secretName'
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: 'null'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name ''true'' in tls.secretName'
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: 'true'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name ''yes'' in tls.secretName'
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: 'yes'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name ''123'' in tls.secretName'
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: '123'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name Agent-TLS in tls.secretName'
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: Agent-TLS
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name ''agent tls'' in tls.secretName'
+    template: templates/daemonset.yaml
+    set:
+      tls.secretName: 'agent tls'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'tls\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name ''null'' in apiKey.secretName'
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: 'null'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name ''off'' in apiKey.secretName'
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: 'off'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name ''0x1f'' in apiKey.secretName'
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: '0x1f'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName is not a usable Secret name'
+
+  - it: 'refuses the Secret name -agent-key in apiKey.secretName'
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: -agent-key
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName is not a usable Secret name'
+
+  - it: '''refuses the Secret name "agent-key\n    hostPath: {path: /}" in apiKey.secretName'''
+    template: templates/daemonset.yaml
+    set:
+      apiKey.secretName: "agent-key\n    hostPath: {path: /}"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'apiKey\.secretName is not a usable Secret name'
+
+  - it: keeps a dotted DNS-1123 Secret name
+    set:
+      tls.secretName: agent.tls-0
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tls
+            secret:
+              secretName: agent.tls-0
+        template: templates/daemonset.yaml
+
+  # Review item 7: agent.port goes inside quotes in agent.yaml
+  - it: 'refuses agent.port ''9090'''
+    template: templates/daemonset.yaml
+    set:
+      agent.port: '9090'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.port must be an integer from 1 to 65535'
+
+  - it: 'refuses agent.port 0'
+    template: templates/daemonset.yaml
+    set:
+      agent.port: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.port must be an integer from 1 to 65535'
+
+  - it: 'refuses agent.port 70000'
+    template: templates/daemonset.yaml
+    set:
+      agent.port: 70000
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.port must be an integer from 1 to 65535'
+
+  - it: 'refuses agent.port 9090.5'
+    template: templates/daemonset.yaml
+    set:
+      agent.port: 9090.5
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.port must be an integer from 1 to 65535'
+
+  - it: 'refuses agent.port -1'
+    template: templates/daemonset.yaml
+    set:
+      agent.port: -1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.port must be an integer from 1 to 65535'
+
+  - it: 'refuses agent.port true'
+    template: templates/daemonset.yaml
+    set:
+      agent.port: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.port must be an integer from 1 to 65535'
+
+  - it: 'refuses agent.port ''9090"
+  x: y'''
+    template: templates/daemonset.yaml
+    set:
+      agent.port: '9090"
+  x: y'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.port must be an integer from 1 to 65535'
+
+  - it: renders another integer agent.port
+    set:
+      agent.port: 9191
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  listen: "0\.0\.0\.0:9191"$'
+        template: templates/configmap.yaml
+
+  # AC7 and review item 4: host:port, no scheme, port 1-65535, no @, / or space
+  - it: refuses an empty endpoint as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ''
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "" must be host:port'
+
+  - it: refuses https://grpc.example.com:443 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'https://grpc.example.com:443'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "https://grpc\.example\.com:443" must be host:port'
+
+  - it: refuses grpc.example.com as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com" must be host:port'
+
+  - it: refuses grpc.example.com:0 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:0'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:0" must be host:port'
+
+  - it: refuses grpc.example.com:70000 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:70000'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:70000" must be host:port'
+
+  - it: 'refuses grpc.example.com: as the ingestor endpoint'
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:" must be host:port'
+
+  - it: refuses :50051 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ':50051'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint ":50051" must be host:port'
+
+  - it: refuses grpc.example.com:99999999999999999999 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com:99999999999999999999'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com:99999999999999999999" must be host:port'
+
+  - it: refuses localhost:-1 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'localhost:-1'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost:\-1" must be host:port'
+
+  - it: refuses localhost:50051  as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'localhost:50051 '
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost:50051\ " must be host:port'
+
+  - it: refuses  localhost:50051 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: ' localhost:50051'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\ localhost:50051" must be host:port'
+
+  - it: refuses a@grpc.example.com:443 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'a@grpc.example.com:443'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\*\*\*@grpc\.example\.com:443" must be host:port'
+
+  - it: refuses grpc.example.com/x:443 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc.example.com/x:443'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com/x:443" must be host:port'
+
+  - it: refuses grpc example.com:443 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'grpc example.com:443'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\ example\.com:443" must be host:port'
+
+  - it: refuses grpc.example.com<tab>:443 as the ingestor endpoint
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: "grpc.example.com\t:443"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "grpc\.example\.com\\t:443" must be host:port'
+
+  - it: masks the userinfo of an endpoint with a scheme in the message
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: https://svc:s3cr3t@h.example.com:443
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "https://\*\*\*@h\.example\.com:443" must be host:port'
+
+  - it: masks the userinfo of an endpoint without a scheme in the message
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: svc:s3cr3t@h.example.com:443
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\*\*\*@h\.example\.com:443" must be host:port'
+
+  - it: accepts port 65535
+    set:
+      agent.ingestorEndpoint: grpc.example.com:65535
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+
+  - it: accepts an IPv6 endpoint in brackets with TLS
+    set:
+      agent.ingestorEndpoint: '[2001:db8::1]:443'
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  address: "\[2001:db8::1\]:443"$'
+        template: templates/configmap.yaml
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+
+  - it: refuses an http enrollment endpoint in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'http://enroll.example.com/v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an empty enrollment endpoint in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: ''
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an enrollment endpoint without a scheme in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'enroll.example.com/v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an upper-case scheme the agent refuses in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'HTTPS://enroll.example.com/v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an enrollment endpoint without a host in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'https://'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an enrollment endpoint with an empty host in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'https:///v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an enrollment endpoint with userinfo in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'https://user:pw@enroll.example.com/v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an enrollment endpoint with @ in the path in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'https://enroll.example.com/v1/@enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an enrollment endpoint with a space in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'https://enroll.example.com/v1/ enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses an enrollment endpoint with a space after the host in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: 'https://enroll.example.com /v1/enroll'
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: refuses a non-text enrollment endpoint in the self-enrollment mode
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'enrollment\.endpoint must be an https:// URL'
+
+  - it: accepts an enrollment endpoint with a port and no path
+    set:
+      enrollment.endpoint: https://enroll.example.com:8443
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://enroll\.example\.com:8443"$'
+        template: templates/configmap.yaml
+
+  - it: ignores the enrollment endpoint with the static TLS secret
+    set:
+      tls.secretName: agent-tls
+      enrollment.endpoint: http://enroll.example.com/v1/enroll
+    asserts: *staticAsserts
+
+  - it: ignores the enrollment endpoint on loopback without a Secret
+    set:
+      agent.ingestorEndpoint: localhost:50051
+      apiKey.secretName: ""
+      tls.secretName: ""
+      enrollment.endpoint: http://enroll.example.com/v1/enroll
+    asserts: *loopbackAsserts
+
+  # SAC2: no value turns server verification or TLS off (there is no such
+  # value; these keys are ignored).
+  - it: keeps verify_server and TLS on whatever look-alike value is set
+    set:
+      tls.enabled: false
+      tls.verifyServer: false
+      tls.verify_server: false
+      tls.insecure: true
+      verifyServer: false
+      agent.tls.enabled: false
+    asserts:
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+
+  - it: keeps verify_server on with the static TLS secret and look-alike values
+    set:
+      tls.secretName: agent-tls
+      tls.verifyServer: false
+      tls.verify_server: false
+    asserts: *staticAsserts
+
+  # SAC3: nothing looser than the agent's loopback. [0:0:0:0:0:0:0:1]:50051
+  # is in scripts/render-checks.sh: helm-unittest does not tie an error
+  # message holding ":0:0" to its template.
+  - it: refuses the near-loopback '127.0.0.1.example.com:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '127.0.0.1.example.com:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "127\.0\.0\.1\.example\.com:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback 'localhost.example.com:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'localhost.example.com:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost\.example\.com:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback 'localhost.:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'localhost.:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "localhost\.:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback 'LOCALHOST:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: 'LOCALHOST:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "LOCALHOST:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback '127.256.0.1:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '127.256.0.1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "127\.256\.0\.1:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback '0.0.0.0:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '0.0.0.0:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "0\.0\.0\.0:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback '[::]:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '[::]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\[::\]:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback '[localhost]:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '[localhost]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\[localhost\]:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback '[127.0.0.1]:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '[127.0.0.1]:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "\[127\.0\.0\.1\]:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback '127.0.0.01:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '127.0.0.01:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "127\.0\.0\.01:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback '127.1:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '127.1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "127\.1:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  - it: refuses the near-loopback '::ffff:127.0.0.1:50051' without a TLS Secret
+    template: templates/daemonset.yaml
+    set:
+      agent.ingestorEndpoint: '::ffff:127.0.0.1:50051'
+      apiKey.secretName: ""
+      tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "::ffff:127\.0\.0\.1:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
+
+  # AC9: the environment values files
+  - it: renders TLS with the staging values
+    values:
+      - ../values-staging.yaml
+    asserts: &envAsserts
+      - matchRegex: *defaultAddress
+        template: templates/configmap.yaml
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - matchRegex: *defaultEnrollment
+        template: templates/configmap.yaml
+      - contains: *apiKeyEnv
+        template: templates/daemonset.yaml
+
+  - it: renders TLS with the prod values
+    values:
+      - ../values-prod.yaml
+    asserts: *envAsserts

@@ -307,4 +307,6 @@ tests:
       workflows.httpAllow: [api.example.com]
       agent.ingestorEndpoint: ingest.example.com:443
       apiKey.secretName: agent-api-key
+      # A custom endpoint needs its own enrollment endpoint (HU314).
+      enrollment.endpoint: https://enroll.example.com/v1/enroll
     asserts: *identity

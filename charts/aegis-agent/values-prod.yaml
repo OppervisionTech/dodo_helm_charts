@@ -2,7 +2,14 @@
 # aegis-agent — Production Environment Values
 # =============================================================================
 # Full HA. Projetado para ~1000 agentes simultâneos.
-# Buffer persistente via hostPath, mTLS obrigatório via secretRef.
+# Buffer persistente via hostPath. TLS sempre ligado: self-enrollment com o
+# Secret aegis-agent-credentials (padrão) ou certificado próprio em
+# tls.secretName.
+#
+# A produção ainda não existe (ADR pendente): o endpoint do ingestor e o do
+# enrollment vêm do values.yaml e apontam para o staging até a US de produção,
+# que troca os dois juntos (um par trocado faria o enrollment numa CA e a
+# conexão em outra).
 # =============================================================================
 
 resources:
@@ -15,15 +22,11 @@ resources:
 
 agent:
   collectionInterval: 30s
-  ingestorEndpoint: "aegis-ingestor:50051"
   bufferMaxSize: 1Gi
 
 buffer:
   type: hostPath
   hostPath: /var/lib/aegis-agent/buffer
-
-enrollment:
-  endpoint: "https://api.oppervision.com.br/v1/enroll"
 
 updateStrategy:
   type: RollingUpdate
