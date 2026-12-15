@@ -3,8 +3,14 @@
 # --set-string agent.privileged=false, or "false" quoted in a values file,
 # used to turn on root on the node, group 0 and the log mounts, workflow
 # scripts and the cluster RBAC, while the configmap said the opposite.
-# aegis-agent.booleanGuards (templates/_helpers.tpl) refuses them at the top
-# of daemonset.yaml, before any `if` reads them.
+# aegis-agent.booleanGuards (templates/_helpers.tpl) refuses them on the
+# first line of every template, before any `if` reads them.
+#
+# Helm stops at the first template that fails, and helm-unittest reports the
+# failure only on that template. So every failure case sits in a suite with
+# one template (the daemonset suite also lists the configmap it includes),
+# then one suite for each other template. The last suite renders them all,
+# with valid booleans.
 #
 # helm-unittest gives numbers only as float64 and drops null keys: int64
 # (--set), null (--set x=null) and the values.yaml sync check (SAC6) are in
@@ -12,10 +18,9 @@
 suite: aegis-agent booleans are true or false (HU313)
 templates:
   - templates/daemonset.yaml
+  # daemonset.yaml includes it (checksum/config); Helm renders it after
+  # daemonset.yaml, so the failure is still reported on daemonset.yaml.
   - templates/configmap.yaml
-  - templates/rbac.yaml
-  - templates/networkpolicy.yaml
-  - templates/serviceaccount.yaml
 tests:
   # AC3: the full message, with the value, its type and what to do.
   - it: explains how to fix a boolean given as text
@@ -582,48 +587,6 @@ tests:
       - failedTemplate:
           errorPattern: '^agent\.collectors\.processes must be a boolean \(true or false\), got "false" \(string\)'
 
-  # SAC1 to SAC5: the guard stops the whole chart, not only the DaemonSet, so
-  # no RBAC, Namespace or NetworkPolicy comes out of a render that fails.
-  - it: renders no RBAC when workflows.allowScripts is text
-    template: templates/rbac.yaml
-    set:
-      workflows.allowScripts: "false"
-    asserts:
-      - failedTemplate:
-          errorPattern: '^workflows\.allowScripts must be a boolean'
-
-  - it: renders no ClusterRole when serviceAccount.create is text
-    template: templates/rbac.yaml
-    set:
-      serviceAccount.create: "false"
-    asserts:
-      - failedTemplate:
-          errorPattern: '^serviceAccount\.create must be a boolean'
-
-  - it: renders no ServiceAccount when serviceAccount.create is text
-    template: templates/serviceaccount.yaml
-    set:
-      serviceAccount.create: "false"
-    asserts:
-      - failedTemplate:
-          errorPattern: '^serviceAccount\.create must be a boolean'
-
-  - it: renders no NetworkPolicy when networkPolicy.enabled is text
-    template: templates/networkpolicy.yaml
-    set:
-      networkPolicy.enabled: "false"
-    asserts:
-      - failedTemplate:
-          errorPattern: '^networkPolicy\.enabled must be a boolean'
-
-  - it: renders no configmap when a collector is text
-    template: templates/configmap.yaml
-    set:
-      agent.collectors.logs.enabled: "false"
-    asserts:
-      - failedTemplate:
-          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean'
-
   # AC6: a parent that is not a map fails with the chart's message, not with
   # a Go template error.
   - it: refuses networkPolicy as a boolean
@@ -678,8 +641,68 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'runAsUser cannot be 0 in the non-privileged mode.*--reset-then-reuse-values'
-
-  # AC2: booleans keep doing what they did, on both sides.
+---
+# SAC1 to SAC5: serviceaccount.yaml calls the guard on its first line too, so it refuses
+# on its own, whatever order Helm renders the templates in.
+suite: aegis-agent booleans, serviceaccount.yaml on its own (HU313)
+templates:
+  - templates/serviceaccount.yaml
+tests:
+  - it: renders no ServiceAccount when serviceAccount.create is text
+    set:
+      serviceAccount.create: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^serviceAccount\.create must be a boolean \(true or false\), got "false" \(string\)'
+---
+# SAC1 to SAC5: rbac.yaml calls the guard on its first line too, so it refuses
+# on its own, whatever order Helm renders the templates in.
+suite: aegis-agent booleans, rbac.yaml on its own (HU313)
+templates:
+  - templates/rbac.yaml
+tests:
+  - it: renders no RBAC when workflows.allowScripts is text
+    set:
+      workflows.allowScripts: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^workflows\.allowScripts must be a boolean \(true or false\), got "false" \(string\)'
+---
+# SAC1 to SAC5: networkpolicy.yaml calls the guard on its first line too, so it refuses
+# on its own, whatever order Helm renders the templates in.
+suite: aegis-agent booleans, networkpolicy.yaml on its own (HU313)
+templates:
+  - templates/networkpolicy.yaml
+tests:
+  - it: renders no NetworkPolicy when networkPolicy.enabled is text
+    set:
+      networkPolicy.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be a boolean \(true or false\), got "false" \(string\)'
+---
+# SAC1 to SAC5: configmap.yaml calls the guard on its first line too, so it refuses
+# on its own, whatever order Helm renders the templates in.
+suite: aegis-agent booleans, configmap.yaml on its own (HU313)
+templates:
+  - templates/configmap.yaml
+tests:
+  - it: renders no configmap when a collector is text
+    set:
+      agent.collectors.logs.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^agent\.collectors\.logs\.enabled must be a boolean \(true or false\), got "false" \(string\)'
+---
+# AC2: true and false (booleans) keep doing what they did, on both sides.
+suite: aegis-agent booleans still work as booleans (HU313)
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+  - templates/rbac.yaml
+  - templates/networkpolicy.yaml
+  - templates/serviceaccount.yaml
+tests:
   - it: renders the privileged mode only with agent.privileged true
     template: templates/daemonset.yaml
     set:
