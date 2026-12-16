@@ -341,6 +341,99 @@ securityContext:
 
 {{/*
 ----------------------------------------------------------------------
+aegis.networkPolicyGuards — Internal. Fails the render when a rule of
+.Values.networkPolicy.egress or ingress would open the policy (HU316).
+Kubernetes reads a null or empty rule as "allow all", and drops a key it
+does not know: the rule gets wider, and Helm only warns. So:
+- Each list is a list, or null or missing (no rule: all closed).
+- Each rule, port, peer, ipBlock and selector is a map with only the keys
+  below, all of them with a value. The one empty value that is accepted is
+  podSelector: {} or namespaceSelector: {}, which means "all" on purpose.
+- A port entry needs port (without it, every port of the protocol), and an
+  ipBlock needs cidr.
+What the values mean (CIDR, port numbers, labels, matchExpressions) is
+left to the API server, which refuses what is invalid.
+Error messages show the path and key names, never a value.
+A new field of the NetworkPolicy API needs its key added here.
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis.networkPolicyGuards" -}}
+{{- $np := .Values.networkPolicy -}}
+{{- range $dir, $peer := dict "egress" "to" "ingress" "from" -}}
+{{- $rules := index $np $dir -}}
+{{- $root := printf "networkPolicy.%s" $dir -}}
+{{- $hint := printf "Write the whole networkPolicy.%s list in a values file: --set on one item of a list replaces the list and leaves the items before it null. To allow everything on purpose, use a rule with only %s: [{ipBlock: {cidr: 0.0.0.0/0}}]." $dir $peer -}}
+{{- if not (kindIs "invalid" $rules) -}}
+{{- if not (kindIs "slice" $rules) -}}
+{{- fail (printf "%s must be a list of rules, got %s. %s" $root (kindOf $rules) $hint) -}}
+{{- end -}}
+{{- range $i, $rule := $rules -}}
+{{- $at := printf "%s[%d]" $root $i -}}
+{{- include "aegis.networkPolicyMap" (dict "at" $at "node" $rule "keys" (list $peer "ports") "hint" $hint) -}}
+{{- range $key := list $peer "ports" -}}
+{{- if hasKey $rule $key -}}
+{{- $items := index $rule $key -}}
+{{- if not (kindIs "slice" $items) -}}
+{{- fail (printf "%s.%s must be a list, got %s. %s" $at $key (kindOf $items) $hint) -}}
+{{- end -}}
+{{- range $j, $item := $items -}}
+{{- $itemAt := printf "%s.%s[%d]" $at $key $j -}}
+{{- if eq $key "ports" -}}
+{{- include "aegis.networkPolicyMap" (dict "at" $itemAt "node" $item "keys" (list "port" "protocol" "endPort") "required" "port" "hint" $hint) -}}
+{{- else -}}
+{{- include "aegis.networkPolicyMap" (dict "at" $itemAt "node" $item "keys" (list "ipBlock" "podSelector" "namespaceSelector") "mayBeEmpty" (list "podSelector" "namespaceSelector") "hint" $hint) -}}
+{{- range $part, $value := $item -}}
+{{- $partAt := printf "%s.%s" $itemAt $part -}}
+{{- if eq $part "ipBlock" -}}
+{{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "cidr" "except") "required" "cidr" "hint" $hint) -}}
+{{- else if not (and (kindIs "map" $value) (empty $value)) -}}
+{{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "matchLabels" "matchExpressions") "hint" $hint) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis.networkPolicyMap — Internal. One map of a NetworkPolicy rule: not
+null nor empty, only known keys, each one with a value, and the required
+key present.
+Parameters: (dict "at" <path> "node" <value> "keys" <accepted keys>
+  "required" <key, optional> "mayBeEmpty" <keys that accept {}, optional>
+  "hint" <end of the message>)
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis.networkPolicyMap" -}}
+{{- $why := "Kubernetes would accept it as a wider rule, up to allowing all traffic" -}}
+{{- if or (kindIs "invalid" .node) (and (kindIs "map" .node) (empty .node)) -}}
+{{- fail (printf "%s is null or empty: %s. %s" .at $why .hint) -}}
+{{- else if not (kindIs "map" .node) -}}
+{{- fail (printf "%s must be a map, got %s. %s" .at (kindOf .node) .hint) -}}
+{{- end -}}
+{{- $mayBeEmpty := .mayBeEmpty | default list -}}
+{{- range $key := keys .node | sortAlpha -}}
+{{- if not (has $key $.keys) -}}
+{{- fail (printf "%s has the unknown key %q (accepted: %s): Kubernetes would drop it and accept a wider rule, up to allowing all traffic. %s" $.at (regexFind "(?s)^.{0,32}" $key) (join ", " $.keys) $.hint) -}}
+{{- end -}}
+{{- $value := index $.node $key -}}
+{{- $sized := or (kindIs "map" $value) (kindIs "slice" $value) (kindIs "string" $value) -}}
+{{- if or (kindIs "invalid" $value) (and $sized (empty $value) (not (and (kindIs "map" $value) (has $key $mayBeEmpty)))) -}}
+{{- fail (printf "%s.%s is null or empty: %s. Give it a value or remove the key. %s" $.at $key $why $.hint) -}}
+{{- end -}}
+{{- end -}}
+{{- if and .required (not (hasKey .node .required)) -}}
+{{- fail (printf "%s has no %s: %s. %s" .at .required $why .hint) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
 aegis.networkPolicy — NetworkPolicy template.
 Default: deny-all ingress/egress, then allow specific rules.
 Parameters (via .Values.networkPolicy):
@@ -348,10 +441,12 @@ Parameters (via .Values.networkPolicy):
   ingress        (list of rules)
   egress         (list of rules)
   allowDNS       (default: true — always allow DNS egress)
+The rules go through aegis.networkPolicyGuards first.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis.networkPolicy" -}}
 {{- if .Values.networkPolicy.enabled }}
+{{- include "aegis.networkPolicyGuards" . }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
