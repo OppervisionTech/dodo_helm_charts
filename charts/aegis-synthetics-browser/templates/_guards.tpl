@@ -12,9 +12,12 @@ only barrier.
   More ranges are welcome.
 - networkPolicy.publicPorts is a list of numbers. Without a port, the rule
   allows every port. Text could add fields to the rule.
-- networkPolicy.aiCoreSelector has at least one label. An empty selector
-  means every pod of the namespace.
-With networkPolicy.enabled false, only the booleans are checked.
+- networkPolicy.aiCoreSelector has at least one label, and every label is
+  text. An empty selector means every pod of the namespace, and the YAML
+  merge key ("<<": {}) leaves it empty.
+- runner.port is a number: it is the port of the ingress rule.
+With networkPolicy.enabled false, only the booleans and runner.port are
+checked.
 What the values mean (CIDR, port range, labels) is left to the API server,
 which refuses what is invalid.
 Called on the first line of networkpolicy.yaml and deployment.yaml, outside
@@ -33,6 +36,9 @@ any `if`. Messages show the path and the kind of a value, never the value.
 {{- if not (kindIs "bool" $value) -}}
 {{- fail (printf "%s must be true or false, got %s. Use --set %s=<true or false>, not --set-string, and no quotes in a values file." $path (include "aegis-synthetics-browser.kind" $value) $path) -}}
 {{- end -}}
+{{- end -}}
+{{- if not (include "aegis-synthetics-browser.isNumber" .Values.runner.port) -}}
+{{- fail (printf "runner.port must be a number, got %s." (include "aegis-synthetics-browser.kind" .Values.runner.port)) -}}
 {{- end -}}
 {{- $np := .Values.networkPolicy -}}
 {{- if $np.enabled -}}
@@ -62,7 +68,7 @@ any `if`. Messages show the path and the kind of a value, never the value.
 {{- fail (printf "networkPolicy.publicPorts must have at least one port: without it, every port is allowed. %s" $hint) -}}
 {{- end -}}
 {{- range $i, $port := $np.publicPorts -}}
-{{- if not (or (kindIs "float64" $port) (kindIs "int64" $port) (kindIs "int" $port)) -}}
+{{- if not (include "aegis-synthetics-browser.isNumber" $port) -}}
 {{- fail (printf "networkPolicy.publicPorts[%d] must be a number, got %s. %s" $i (include "aegis-synthetics-browser.kind" $port) $hint) -}}
 {{- end -}}
 {{- end -}}
@@ -73,8 +79,8 @@ any `if`. Messages show the path and the kind of a value, never the value.
 {{- fail "networkPolicy.aiCoreSelector must have at least one label: without it, every pod of the namespace can call the runner." -}}
 {{- end -}}
 {{- range $label, $value := $np.aiCoreSelector -}}
-{{- if kindIs "invalid" $value -}}
-{{- fail "networkPolicy.aiCoreSelector has a label without a value. Give it a value or remove the label." -}}
+{{- if not (kindIs "string" $value) -}}
+{{- fail (printf "networkPolicy.aiCoreSelector has a label that is not text, got %s. Give it a text value or remove the label." (include "aegis-synthetics-browser.kind" $value)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -83,4 +89,9 @@ any `if`. Messages show the path and the kind of a value, never the value.
 {{/* The kind of a value for a message: Go calls a null "invalid". */}}
 {{- define "aegis-synthetics-browser.kind" -}}
 {{- if kindIs "invalid" . }}null{{ else }}{{ kindOf . }}{{ end -}}
+{{- end }}
+
+{{/* "true" for a number: int64 from --set, float64 from a file. */}}
+{{- define "aegis-synthetics-browser.isNumber" -}}
+{{- if or (kindIs "float64" .) (kindIs "int64" .) }}true{{ end -}}
 {{- end }}
