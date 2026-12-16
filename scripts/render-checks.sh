@@ -926,6 +926,22 @@ for dir in egress ingress; do
     np_refused "empty matchLabels in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabels\":{}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchLabels is null or empty"
     np_refused "${sel} that is text" "${dir}" "[{\"${peer}\":[{\"${sel}\":\"marker-label\"}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel} must be a map with the keys matchLabels, matchExpressions, got string"
     np_refused "matchExpressions that is text in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchExpressions\":\"marker-label\"}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchExpressions must be a list, got string"
+    # HU320: a label without a value disappears on some upgrades, and the YAML
+    # merge key always does. The selector then matches more pods, or all.
+    np_label() { # np_label <name> <JSON of matchLabels> <regex after matchLabels>
+      np_refused "$1 in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabels\":$2}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchLabels$3"
+    }
+    np_label "null label" '{"app":null}' ' has a label that is not text, got null'
+    np_label "null label after a valid one" '{"app":"marker-label","tier":null}' ' has a label that is not text, got null'
+    np_label "null label before a valid one" '{"app":null,"tier":"marker-label"}' ' has a label that is not text, got null'
+    np_label "merge key {}" '{"<<":{}}' ' has a label that is not text, got map'
+    np_label "merge key []" '{"<<":[]}' ' has a label that is not text, got slice'
+    np_label "merge key [{}]" '{"<<":[{}]}' ' has a label that is not text, got slice'
+    np_label "merge key next to a valid label" '{"<<":{"marker-label":"x"},"app":"x"}' ' has a label that is not text, got map'
+    np_label "label that is a number" '{"marker-label":1}' ' has a label that is not text, got float64'
+    np_label "label that is true" '{"app":true}' ' has a label that is not text, got bool'
+    np_label "matchLabels that is a list" '["marker-label"]' ' must be a map, got slice'
+    np_label "matchLabels that is text" '"marker-label"' ' must be a map, got string'
     np_expr() { # np_expr <name> <JSON of the expression> <regex after matchExpressions[0]>
       np_refused "$1 in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchExpressions\":[$2]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchExpressions\\[0\\]$3"
     }
@@ -934,6 +950,12 @@ for dir in egress ingress; do
     np_expr "null expression" 'null' ' is null or empty'
     np_expr "expression without operator" '{"key":"marker-label"}' ' has no operator'
   done
+  np_refused "null label in the second peer" "${dir}" "[{\"${peer}\":[${P},{\"podSelector\":{\"matchLabels\":{\"app\":null}}}]}]" "\\[0\\]\\.${peer}\\[1\\]\\.podSelector\\.matchLabels has a label that is not text, got null"
+  expect_fail "networkPolicy.${dir}: null label from --set" aegis-agent \
+    "networkPolicy\\.${dir}\\[0\\]\\.${peer}\\[0\\]\\.podSelector\\.matchLabels (has a label that is not text, got null|is null or empty)" '' \
+    --set "networkPolicy.${dir}[0].${peer}[0].podSelector.matchLabels.app=null"
+  expect_render "networkPolicy.${dir}: an empty text is a valid label" aegis-agent '^ +app: ""$' \
+    --set-json "networkPolicy.${dir}=[{\"${peer}\":[{\"podSelector\":{\"matchLabels\":{\"app\":\"\"}}}]}]"
   np_refused "null podSelector next to a namespaceSelector" "${dir}" "[{\"${peer}\":[{\"podSelector\":null,\"namespaceSelector\":{\"matchLabels\":{\"a\":\"b\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.podSelector is null or empty"
   np_refused "endport for endPort" "${dir}" '[{"ports":[{"port":1000,"endport":1010}]}]' '\[0\]\.ports\[0\] has the unknown key "endport"'
 
