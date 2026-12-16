@@ -36,7 +36,7 @@ tests:
       networkPolicy.egress: ["443"]
     asserts:
       - failedTemplate:
-          errorPattern: '^networkPolicy\.egress\[0\] must be a map, got string'
+          errorPattern: '^networkPolicy\.egress\[0\] must be a map with the keys to, ports, got string'
 
   # AC3, SAC2: a restriction that Kubernetes would drop
   - it: refuses port directly in the rule
@@ -69,6 +69,24 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: '^networkPolicy\.egress\[0\]\.to\[0\]\.ipBlock has the unknown key "expect"'
+  - it: checks every peer, not only the first
+    set:
+      networkPolicy.egress: [{to: [{podSelector: {}}, {ipBlock: {except: [10.0.0.0/8]}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\]\.to\[1\]\.ipBlock has no cidr'
+  - it: refuses a port entry without port next to a peer
+    set:
+      networkPolicy.egress: [{to: [{podSelector: {}}], ports: [{protocol: TCP}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\]\.ports\[0\] has no port'
+  - it: refuses an empty matchLabels
+    set:
+      networkPolicy.egress: [{to: [{podSelector: {matchLabels: {}}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\]\.to\[0\]\.podSelector\.matchLabels is null or empty'
   - it: refuses matchLabel for matchLabels
     set:
       networkPolicy.ingress: [{from: [{podSelector: {matchLabel: {app: x}}}]}]

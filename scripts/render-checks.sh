@@ -29,6 +29,9 @@ cd "$(dirname "$0")/.."
 fails=0
 out=""
 tmp=$(mktemp -d)
+# The chart dependencies are local (file://): skip the Helm repos of the machine.
+: >"${tmp}/no-repos.yaml"
+export HELM_REPOSITORY_CONFIG="${tmp}/no-repos.yaml"
 new_locks=()
 # shellcheck disable=SC2317,SC2329 # called by the trap
 cleanup() {
@@ -870,8 +873,10 @@ expect_fail "ingestor: a capability on uid -0.0 from a file is refused" aegis-in
 
 echo "--- NetworkPolicy rules that would open the policy (HU316)"
 # np_refused <name> <egress or ingress> <JSON of the list> <regex after the path>
+# SAC4: no message may show the marker values (198.51.100.x, marker-label).
 np_refused() {
-  expect_fail "networkPolicy.$2: $1" aegis-agent "networkPolicy\\.$2$4" 'YAML parse error|nil pointer' \
+  expect_fail "networkPolicy.$2: $1" aegis-agent "networkPolicy\\.$2$4" \
+    'YAML parse error|nil pointer|198\.51\.100|marker-label' \
     --set-json "networkPolicy.$2=$3"
 }
 
@@ -886,8 +891,9 @@ for dir in egress ingress; do
   if [ "${dir}" = egress ]; then peer=to other=from; else peer=from other=to; fi
   np_refused "null rule" "${dir}" '[null]' '\[0\] is null or empty'
   np_refused "empty rule after a valid one" "${dir}" '[{"ports":[{"port":443}]},{}]' '\[1\] is null or empty'
-  np_refused "rule that is a list" "${dir}" '[[]]' '\[0\] must be a map, got slice'
-  np_refused "rule that is a number" "${dir}" '[443]' '\[0\] must be a map, got float64'
+  np_refused "rule that is a list" "${dir}" '[[]]' '\[0\] must be a map with the keys .*, got slice'
+  np_refused "rule that is a number" "${dir}" '[443]' "\\[0\\] must be a map with the keys ${peer}, ports, got float64"
+  np_refused "port entry that is a number" "${dir}" '[{"ports":[443]}]' '\[0\]\.ports\[0\] must be a map with the keys port, protocol, endPort, got float64'
   np_refused "null ports" "${dir}" '[{"ports":null}]' '\[0\]\.ports is null or empty'
   np_refused "null peers" "${dir}" "[{\"${peer}\":null}]" "\\[0\\]\\.${peer} is null or empty"
   np_refused "port in the rule" "${dir}" '[{"port":443}]' '\[0\] has the unknown key "port"'
@@ -898,34 +904,57 @@ for dir in egress ingress; do
   np_refused "second port entry null" "${dir}" '[{"ports":[{"port":443},{"port":null}]}]' '\[0\]\.ports\[1\]\.port is null or empty'
 
   # SAC2: a restriction that would be dropped (M8 to M13).
-  P="{\"ipBlock\":{\"cidr\":\"203.0.113.0/24\"}}"
+  P="{\"ipBlock\":{\"cidr\":\"198.51.100.0/24\"}}"
+  np_refused "ports checked next to a peer" "${dir}" "[{\"${peer}\":[${P}],\"ports\":[{\"protocol\":\"marker-label\"}]}]" '\[0\]\.ports\[0\] has no port'
+  np_refused "second peer with a typo" "${dir}" "[{\"${peer}\":[${P},{\"ipBlock\":{\"cidr\":\"0.0.0.0/0\",\"expect\":[\"198.51.100.0/24\"]}}]}]" "\\[0\\]\\.${peer}\\[1\\]\\.ipBlock has the unknown key \"expect\""
+  np_refused "peer that is text" "${dir}" "[{\"${peer}\":[\"198.51.100.0/24\"]}]" "\\[0\\]\\.${peer}\\[0\\] must be a map with the keys ipBlock, podSelector, namespaceSelector, got string"
+  np_refused "ipBlock that is text" "${dir}" "[{\"${peer}\":[{\"ipBlock\":\"198.51.100.0/24\"}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock must be a map with the keys cidr, except, got string"
+  np_refused "peer list that is text" "${dir}" "[{\"${peer}\":\"198.51.100.0/24\"}]" "\\[0\\]\\.${peer} must be a list, got string"
   np_refused "empty ports with a peer" "${dir}" "[{\"${peer}\":[${P}],\"ports\":[]}]" '\[0\]\.ports is null or empty'
   np_refused "empty peers with a port" "${dir}" "[{\"${peer}\":[],\"ports\":[{\"port\":443}]}]" "\\[0\\]\\.${peer} is null or empty"
   np_refused "peer key of the other direction" "${dir}" "[{\"${other}\":[${P}],\"ports\":[{\"port\":443}]}]" "\\[0\\] has the unknown key \"${other}\""
   np_refused "null peer" "${dir}" "[{\"${peer}\":[null]}]" "\\[0\\]\\.${peer}\\[0\\] is null or empty"
   np_refused "peer list that is a map" "${dir}" "[{\"${peer}\":${P}}]" "\\[0\\]\\.${peer} must be a list, got map"
-  np_refused "ipBlock without cidr" "${dir}" "[{\"${peer}\":[{\"ipBlock\":{\"except\":[\"10.0.0.0/8\"]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock has no cidr"
+  np_refused "ipBlock without cidr" "${dir}" "[{\"${peer}\":[{\"ipBlock\":{\"except\":[\"198.51.100.0/24\"]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock has no cidr"
   np_refused "expect for except" "${dir}" "[{\"${peer}\":[{\"ipBlock\":{\"cidr\":\"0.0.0.0/0\",\"expect\":[\"10.0.0.0/8\"]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock has the unknown key \"expect\""
-  np_refused "null except" "${dir}" "[{\"${peer}\":[{\"ipBlock\":{\"cidr\":\"0.0.0.0/0\",\"except\":null}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock\\.except is null or empty"
+  np_refused "null except" "${dir}" "[{\"${peer}\":[{\"ipBlock\":{\"cidr\":\"198.51.100.0/24\",\"except\":null}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock\\.except is null or empty"
   for sel in podSelector namespaceSelector; do
-    np_refused "matchLabel in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabel\":{\"a\":\"b\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel} has the unknown key \"matchLabel\""
+    np_refused "matchLabel in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabel\":{\"a\":\"marker-label\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel} has the unknown key \"matchLabel\""
     np_refused "null matchLabels in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabels\":null}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchLabels is null or empty"
+    np_refused "empty matchLabels in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabels\":{}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchLabels is null or empty"
+    np_refused "${sel} that is text" "${dir}" "[{\"${peer}\":[{\"${sel}\":\"marker-label\"}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel} must be a map with the keys matchLabels, matchExpressions, got string"
+    np_refused "matchExpressions that is text in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchExpressions\":\"marker-label\"}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchExpressions must be a list, got string"
     np_expr() { # np_expr <name> <JSON of the expression> <regex after matchExpressions[0]>
       np_refused "$1 in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchExpressions\":[$2]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchExpressions\\[0\\]$3"
     }
-    np_expr "value for values" '{"key":"tier","operator":"Exists","value":["web"]}' ' has the unknown key "value"'
-    np_expr "null value" '{"key":"tier","operator":"NotIn","values":["web",null]}' '\.values\[1\] is null'
+    np_expr "value for values" '{"key":"tier","operator":"Exists","value":["marker-label"]}' ' has the unknown key "value"'
+    np_expr "null value" '{"key":"tier","operator":"NotIn","values":["marker-label",null]}' '\.values\[1\] is null'
     np_expr "null expression" 'null' ' is null or empty'
-    np_expr "expression without operator" '{"key":"tier"}' ' has no operator'
+    np_expr "expression without operator" '{"key":"marker-label"}' ' has no operator'
   done
   np_refused "null podSelector next to a namespaceSelector" "${dir}" "[{\"${peer}\":[{\"podSelector\":null,\"namespaceSelector\":{\"matchLabels\":{\"a\":\"b\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.podSelector is null or empty"
   np_refused "endport for endPort" "${dir}" '[{"ports":[{"port":1000,"endport":1010}]}]' '\[0\]\.ports\[0\] has the unknown key "endport"'
 
   # AC4: the list itself.
-  np_refused "a list that is text" "${dir}" '"x"' ' must be a list of rules, got string'
+  np_refused "a list that is a number" "${dir}" '443' ' must be a list of rules, got float64'
+  np_refused "a list that is text" "${dir}" '"marker-label"' ' must be a list of rules, got string'
   np_refused "a list that is a map" "${dir}" '{"ports":[{"port":443}]}' ' must be a list of rules, got map'
   np_refused "a list that is false" "${dir}" 'false' ' must be a list of rules, got bool'
   expect_render "networkPolicy.${dir}: null is no rule" aegis-agent '^kind: NetworkPolicy$' --set "networkPolicy.${dir}=null"
+
+  # The guard does not depend on allowDNS.
+  expect_fail "networkPolicy.${dir}: a null rule with allowDNS false" aegis-agent \
+    "networkPolicy\\.${dir}\\[0\\] is null or empty" '' \
+    --set networkPolicy.allowDNS=false --set-json "networkPolicy.${dir}=[null]"
+
+  # D7: how to allow everything is shown only for a null or empty part, with
+  # the peer key of that direction.
+  expect_fail "networkPolicy.${dir}: an empty rule shows how to allow everything" aegis-agent \
+    "To allow everything on purpose, use a rule with only ${peer}: \\[\\{ipBlock: \\{cidr: 0\\.0\\.0\\.0/0\\}\\}\\]" '' \
+    --set-json "networkPolicy.${dir}=[{}]"
+  expect_fail "networkPolicy.${dir}: a typo does not show how to allow everything" aegis-agent \
+    'Kubernetes would not apply the rule as written' 'To allow everything' \
+    --set-json "networkPolicy.${dir}=[{\"prots\":[{\"port\":443}]}]"
 
   # SAC4: a message shows key names (at most 32 characters), never values.
   expect_fail "networkPolicy.${dir}: the message has no CIDR and no label" aegis-agent \
@@ -938,6 +967,11 @@ for dir in egress ingress; do
       --set-json "networkPolicy.${dir}=[{\"${key}\":1}]"
   done
 done
+
+# AC8: the IPv6 rule of the README, in a file as a client writes it.
+readme_rule=$(grep -oE -- '- to: \[\{ipBlock: \{cidr: [^ ]*::/0[^ ]*\}\}\]' README.md || true)
+printf 'networkPolicy:\n  egress:\n    %s\n' "${readme_rule}" >"${tmp}/readme-ipv6.yaml"
+expect_render "README: the IPv6 rule renders" aegis-agent 'cidr: ::/0$' -f "${tmp}/readme-ipv6.yaml"
 
 # SAC1 in a parent chart: template names are global in Helm, so an older copy
 # of the library, without the guard, can replace aegis.networkPolicy. The
@@ -956,11 +990,16 @@ expect_render "parent chart: the older helper is the one in use" "${tmp}/parent"
 expect_fail "parent chart: a null rule is refused with an older library" "${tmp}/parent" \
   'networkPolicy\.egress\[0\] is null or empty' '' --set-json 'aegis-agent.networkPolicy.egress=[null]'
 
-# AC6: every chart that uses the library helper, read from the templates.
-np_charts=$(grep -l 'include "aegis\.networkPolicy"' charts/*/templates/*.yaml | cut -d/ -f2 | sort -u)
-if [ "$(wc -l <<<"${np_charts}")" -lt 20 ]; then
-  out=${np_charts}
-  ko "networkPolicy: charts that use the helper" "found fewer than 20"
+# AC6: every chart that uses the library helper, read from the templates. A
+# chart with networkPolicy in its values has to be in the list, except the one
+# with its own template: the list cannot lose a chart in silence.
+np_charts=$(grep -lE '(include|template) +"aegis\.networkPolicy"' charts/*/templates/*.yaml | cut -d/ -f2 | sort -u || true)
+np_values=$(grep -lE '^networkPolicy:' charts/*/values.yaml | cut -d/ -f2 | grep -vx aegis-synthetics-browser | sort -u || true)
+out=$(diff <(echo "${np_charts}") <(echo "${np_values}") || true)
+if [ -z "${np_charts}" ] || [ -n "${out}" ]; then
+  ko "networkPolicy: charts that use the helper" "not the same as the charts with networkPolicy in values.yaml"
+else
+  ok "networkPolicy: every chart with networkPolicy in values.yaml uses the helper"
 fi
 for chart in ${np_charts}; do
   if [ ! -e "charts/${chart}/Chart.lock" ]; then new_locks+=("charts/${chart}/Chart.lock"); fi
