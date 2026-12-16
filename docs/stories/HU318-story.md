@@ -222,3 +222,15 @@ Nenhum outro arquivo muda.
 - **HU316:** guarda de NetworkPolicy na `_library`, que não cobre este chart. A Q4 dela separou este card.
 - **2026-12-16, Gate 1:** aprovado pelo dev como Security-Critical, com seis casos. A US foi apresentada como HU317. Esse número já estava em uso numa branch do `dodo_ai_core`, e ela passou a ser HU318.
 - **2026-12-16, Gate 2:** aprovado pelo dev com as recomendações. Q1: recusar a lista incompleta. Q2: exigir as seis faixas sempre. Q3: incluir `networkPolicy.enabled`. Q4: 0.2.0.
+- **2026-12-16, review adversarial:** dois revisores, nenhum bloqueante. Achados corrigidos com teste, salvo os dois que viraram risco residual (`tokenSecretKey` e `nameOverride`).
+  - **A1 (importante):** a chave de merge do YAML no `aiCoreSelector` passava na guarda e deixava o seletor vazio. Todo label agora precisa ser texto.
+  - **A2:** `runner.port` nula ou em texto abria ou injetava a regra de entrada. Agora precisa ser número.
+  - **B1 (importante):** o teste do render padrão não comparava a política inteira, e quatro mudanças no template que abririam a rede passavam. Agora compara o `spec` todo.
+  - **B2 (importante):** booleano como número só era testado por `--set`. Agora também por arquivo, como lista e como mapa.
+  - **B3:** a chamada da guarda no `deployment.yaml` não tinha teste. Ganhou uma suíte própria.
+  - **B4:** a story e o `values.yaml` não diziam que o Helm soma um label novo ao padrão. Corrigido.
+- **2026-12-16, AC8 no k3s local (v1.37.3, Helm 3.19.0), depois apagado.** Três conexões por caminho.
+  - Sem política (controle): 3/3 em todos.
+  - Chart 0.2.0 padrão: só os endereços públicos na porta 80 passam. Pod, nó, porta 9999 e entrada com 0/3.
+  - Upgrade com M2, M3, M5 e M7: os quatro recusados. Revisão 1, `resourceVersion` da NetworkPolicy e tráfego iguais aos de antes (SAC5).
+  - Com uma faixa a mais na lista, o endereço dela passa de 3/3 para 0/3, e o outro endereço público continua com 3/3.
