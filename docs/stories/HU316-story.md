@@ -22,7 +22,7 @@
 ### Deve
 - Falhar no render, com a posição da regra e o que fazer, quando uma regra não restringe nada (D1, D2).
 - Recusar chave desconhecida ou escrita sem valor dentro da regra, porque o Kubernetes a descarta e a regra fica mais larga do que o autor escreveu (D3).
-- Continuar aceitando toda regra válida, inclusive a que libera tudo de forma explícita (D4).
+- Continuar aceitando as formas usuais de regra válida, inclusive a que libera tudo de forma explícita (D4). Algumas formas que a API aceita são recusadas de propósito (D3).
 - Valer para todos os charts que usam o helper, sem mudar o render atual de nenhum (D1, AC1).
 
 ### Não faz parte desta HU
@@ -74,13 +74,13 @@
 
 | # | Decisão | Justificativa |
 |---|---------|---------------|
-| D1 | **Guarda na `_library`:** helper `aegis.networkPolicyGuards`, chamado no início do `aegis.networkPolicy` | Um ponto só protege os 22 charts, e nenhum template de chart muda. Rejeitado: guarda só no agent, que deixa a mesma falha em 21 charts (Q3) |
+| D1 | **Guarda na `_library`:** helper `aegis.networkPolicyGuards`, chamado no início do `aegis.networkPolicy` | Um ponto só protege os 22 charts. O `networkpolicy.yaml` do `aegis-agent` chama a guarda também por conta própria (achado A1 do review). Rejeitado: guarda só no agent, que deixa a mesma falha em 21 charts (Q3) |
 | D2 | **Regra que não restringe nada é recusada:** item nulo, `{}`, que não é mapa, ou sem `ports` e sem `to`/`from` | São as formas M2 a M5 e M7. Todas saem de engano, e o efeito é o oposto do que uma NetworkPolicy promete |
-| D3 | **Toda chave escrita precisa ser conhecida e ter valor.** Listas fechadas:<br>- regra de egress: `to`, `ports`; de ingress: `from`, `ports`;<br>- porta: `port` (obrigatória), `protocol`, `endPort`;<br>- destino ou origem: `ipBlock`, `podSelector`, `namespaceSelector`;<br>- `ipBlock`: `cidr` (obrigatória), `except`;<br>- seletor: `matchLabels`, `matchExpressions`.<br>Única exceção ao "ter valor": `podSelector: {}` e `namespaceSelector: {}`, que no Kubernetes significam "todos" de propósito | Cobre M6 e M8 a M13 com uma regra fácil de explicar. Chave desconhecida é descartada pela API, e a regra fica mais larga sem erro. Custo: um campo novo do Kubernetes exige uma linha na lista. Esses campos são estáveis no `networking.k8s.io/v1` (Q1) |
+| D3 | **Toda chave escrita precisa ser conhecida e ter valor.** Listas fechadas:<br>- regra de egress: `to`, `ports`; de ingress: `from`, `ports`;<br>- porta: `port` (obrigatória), `protocol`, `endPort`;<br>- destino ou origem: `ipBlock`, `podSelector`, `namespaceSelector`;<br>- `ipBlock`: `cidr` (obrigatória), `except`;<br>- seletor: `matchLabels`, `matchExpressions`;<br>- expressão: `key` e `operator` (obrigatórias), `values`, sem item nulo (achado A2).<br>Única exceção ao "ter valor": `podSelector: {}` e `namespaceSelector: {}`, que no Kubernetes significam "todos" de propósito | Cobre M6 e M8 a M13 com uma regra fácil de explicar. Chave desconhecida é descartada pela API, e a regra fica mais larga sem erro. Custo: um campo novo do Kubernetes exige uma linha na lista. Esses campos são estáveis no `networking.k8s.io/v1` (Q1) |
 | D4 | **Liberar tudo continua possível, de forma explícita:** `to: [{ipBlock: {cidr: 0.0.0.0/0}}]` (e `::/0` em IPv6), sem `ports`, ou `networkPolicy.enabled: false` | Quem quer abrir escreve isso, e a intenção fica visível na revisão (Q2) |
 | D5 | **`egress` e `ingress` só podem ser lista, nulo ou ausente.** Nulo, ausente e `[]` continuam iguais a hoje: nenhuma regra, tudo fechado | M16 já falha para o lado seguro. Texto e mapa (M15) passam a ter mensagem do chart no lugar de erro de YAML |
-| D6 | **O conteúdo dos valores fica com a API:** formato de CIDR, número de porta, labels e `matchExpressions` | A API já recusa o que é inválido (M14). Repetir isso no chart cria duas fontes da verdade |
-| D7 | **Mensagem em inglês (chart público), com o caminho e a posição,** por exemplo `networkPolicy.egress[1]`, o motivo e a correção: repetir a lista inteira num arquivo de values, porque `--set` num item troca a lista toda. Mostra nomes de chave (até 32 caracteres), nunca valores | O caso M3 só se entende sabendo que o `--set` troca a lista. Valores podem trazer faixas de rede do cliente |
+| D6 | **O conteúdo dos valores fica com a API:** formato de CIDR, número de porta, labels e operadores | A API já recusa o que é inválido (M14). Repetir isso no chart cria duas fontes da verdade |
+| D7 | **Mensagem em inglês (chart público), com o caminho e a posição,** por exemplo `networkPolicy.egress[1]`, o motivo e a correção: repetir a lista inteira num arquivo de values, porque `--set` num item troca a lista toda. Mostra o nome da chave só quando são letras (até 32), nunca valores: sem o espaço, `cidr:10.0.0.0/8` vira uma chave (achado A4) | O caso M3 só se entende sabendo que o `--set` troca a lista. Valores podem trazer faixas de rede do cliente |
 | D8 | **`aegis-agent` de 0.7.0 para 0.8.0, `appVersion` igual.** A `_library` fica em 0.1.0, como nas HUs anteriores | Um upgrade que passava pode falhar e exigir ação: sobe o minor, como nas HU293, HU313 e HU314. A dependência é `file://`; mudar a versão da `_library` mexeria em todos os `Chart.lock` sem efeito (Q5) |
 | D9 | **README e `values.yaml`:** nota de upgrade para 0.8.0, o jeito certo de mudar regras e o exemplo do D4 | O upgrade com regra vazia passa a falhar |
 
@@ -100,7 +100,11 @@
 | T8 | Elevation of Privilege (contorno) | Post-renderer, patch do Kustomize ou edição direta no cluster | Baixo | Fora do alcance do chart. Resíduo do operador |
 | T9 | Spoofing | Não se aplica: nada muda em identidade ou autenticação | — | — |
 
-**Risco residual:** a NetworkPolicy só vale com um CNI que a aplique. O chart não tem como conferir isso.
+**Riscos residuais:**
+- A NetworkPolicy só vale com um CNI que a aplique. O chart não tem como conferir isso.
+- Nomes de template são globais no Helm. Num chart pai com uma `_library` antiga, os charts internos podem perder a guarda. O `aegis-agent`, que é o chart público, se protege (achado A1).
+- Chave repetida no mesmo mapa do YAML: vale a última, e o chart não vê a outra. O README sugere o `yamllint`.
+- Erro no nome da própria lista (`networkPolicy.egres`): o chart mantém as regras padrão.
 
 ---
 
@@ -155,8 +159,8 @@
 
 - **SAC1 — Nunca aberto em silêncio.** Para toda forma de M2 a M7, no egress e no ingress, nenhum manifesto é gerado.
 - **SAC2 — Restrição escrita não some.** Para todo caso de M8 a M12, nenhum manifesto é gerado.
-- **SAC3 — Abertura só explícita.** Um render com toda a saída liberada só existe com `cidr: 0.0.0.0/0` ou `::/0` escrito, ou com `networkPolicy.enabled: false`.
-- **SAC4 — Mensagem sem valores.** O erro traz caminho, posição e nome da chave (até 32 caracteres). Um CIDR e um label marcadores não aparecem na saída.
+- **SAC3 — Abertura nunca vem de regra nula, vazia ou com chave descartada.** Uma política larga só sai de um valor escrito pelo operador, como um CIDR amplo, ou de `networkPolicy.enabled` desligado. Nos outros charts, `enabled` nulo ou em texto vazio também desliga a política: é o card YGXRnxVS.
+- **SAC4 — Mensagem sem valores.** O erro traz caminho, posição e o nome da chave, se for só letras (até 32). Um CIDR e um label marcadores não aparecem na saída.
 - **SAC5 — Falha fechada no upgrade.** Provado no AC9: revisão, `resourceVersion` da NetworkPolicy e tráfego iguais aos de antes.
 
 ---
@@ -177,6 +181,7 @@
 | Arquivo | Mudança |
 |---------|---------|
 | `charts/_library/templates/_helpers.tpl` | helper novo e a chamada no `aegis.networkPolicy` |
+| `charts/aegis-agent/templates/networkpolicy.yaml` | chama a guarda também no chart (achado A1, fora da lista aprovada no Gate 2) |
 | `charts/aegis-agent/tests/network_policy_test.yaml` | novo |
 | `scripts/render-checks.sh` | casos com nulo e laço dos charts |
 | `charts/aegis-agent/values.yaml` | comentário do `networkPolicy` |

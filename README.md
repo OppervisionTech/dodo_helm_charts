@@ -202,7 +202,8 @@ os pods atuais continuam. Para conferir antes, rode
 `helm get values <release> -n <namespace>`.
 
 **Para mudar as regras, escreva a lista inteira num arquivo de values.** Com
-`--set` num item, o Helm troca a lista toda, e os itens anteriores ficam nulos.
+`--set` num item, as regras padrão do chart saem, e os itens anteriores ficam
+nulos.
 Exemplo que mantém a porta 443 e acrescenta a 8443 de uma rede:
 
 ```yaml
@@ -222,7 +223,11 @@ networkPolicy:
 Para liberar toda a saída de propósito, escreva isso na regra:
 `- to: [{ipBlock: {cidr: 0.0.0.0/0}}]` (em IPv6, `::/0`). `podSelector: {}` e
 `namespaceSelector: {}` continuam aceitos e significam todos os pods do
-namespace e todos os namespaces. `egress: []` deixa só o DNS.
+namespace e todos os namespaces. `egress: []` deixa só o DNS. Para todas as
+portas de um protocolo, escreva a faixa: `port: 1` com `endPort: 65535`.
+
+O chart não vê uma chave repetida no mesmo mapa do YAML: vale a última, e a
+outra some antes do render. O `yamllint` acusa esse caso.
 
 ### Upgrade do `aegis-agent` para 0.7.0: TLS sempre ligado no upstream
 
