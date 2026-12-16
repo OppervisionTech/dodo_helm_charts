@@ -1,4 +1,6 @@
 {{- include "aegis-agent.booleanGuards" . -}}
 {{- if .Values.networkPolicy.enabled }}
+{{- /* Also here: in a parent chart, an older library can replace the helper below (HU316). */ -}}
+{{- include "aegis.networkPolicyGuards" . }}
 {{ include "aegis.networkPolicy" . }}
 {{- end }}

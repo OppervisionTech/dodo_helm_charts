@@ -346,13 +346,16 @@ aegis.networkPolicyGuards — Internal. Fails the render when a rule of
 Kubernetes reads a null or empty rule as "allow all", and drops a key it
 does not know: the rule gets wider, and Helm only warns. So:
 - Each list is a list, or null or missing (no rule: all closed).
-- Each rule, port, peer, ipBlock and selector is a map with only the keys
-  below, all of them with a value. The one empty value that is accepted is
+- Each rule, port, peer, ipBlock, selector and expression is a map with only
+  the keys below, all of them with a value. The one empty value that is accepted is
   podSelector: {} or namespaceSelector: {}, which means "all" on purpose.
-- A port entry needs port (without it, every port of the protocol), and an
-  ipBlock needs cidr.
-What the values mean (CIDR, port numbers, labels, matchExpressions) is
-left to the API server, which refuses what is invalid.
+- A port entry needs port (without it, every port of the protocol), an
+  ipBlock needs cidr, and an expression needs key and operator.
+What the values mean (CIDR, port numbers, labels, operators) is left to the
+API server, which refuses what is invalid.
+Template names are global: in a parent chart, an older copy of this library
+can replace aegis.networkPolicy, without this guard. A chart that clients
+put in their own charts (aegis-agent) also calls this guard itself.
 Error messages show the path and key names, never a value.
 A new field of the NetworkPolicy API needs its key added here.
 ----------------------------------------------------------------------
@@ -362,7 +365,7 @@ A new field of the NetworkPolicy API needs its key added here.
 {{- range $dir, $peer := dict "egress" "to" "ingress" "from" -}}
 {{- $rules := index $np $dir -}}
 {{- $root := printf "networkPolicy.%s" $dir -}}
-{{- $hint := printf "Write the whole networkPolicy.%s list in a values file: --set on one item of a list replaces the list and leaves the items before it null. To allow everything on purpose, use a rule with only %s: [{ipBlock: {cidr: 0.0.0.0/0}}]." $dir $peer -}}
+{{- $hint := printf "Write the whole networkPolicy.%s list in a values file: --set on one item drops the default rules of the chart and leaves the items before it null. To allow everything on purpose, use a rule with only %s: [{ipBlock: {cidr: 0.0.0.0/0}}]." $dir $peer -}}
 {{- if not (kindIs "invalid" $rules) -}}
 {{- if not (kindIs "slice" $rules) -}}
 {{- fail (printf "%s must be a list of rules, got %s. %s" $root (kindOf $rules) $hint) -}}
@@ -379,15 +382,31 @@ A new field of the NetworkPolicy API needs its key added here.
 {{- range $j, $item := $items -}}
 {{- $itemAt := printf "%s.%s[%d]" $at $key $j -}}
 {{- if eq $key "ports" -}}
-{{- include "aegis.networkPolicyMap" (dict "at" $itemAt "node" $item "keys" (list "port" "protocol" "endPort") "required" "port" "hint" $hint) -}}
+{{- include "aegis.networkPolicyMap" (dict "at" $itemAt "node" $item "keys" (list "port" "protocol" "endPort") "required" (list "port") "hint" $hint) -}}
 {{- else -}}
 {{- include "aegis.networkPolicyMap" (dict "at" $itemAt "node" $item "keys" (list "ipBlock" "podSelector" "namespaceSelector") "mayBeEmpty" (list "podSelector" "namespaceSelector") "hint" $hint) -}}
 {{- range $part, $value := $item -}}
 {{- $partAt := printf "%s.%s" $itemAt $part -}}
 {{- if eq $part "ipBlock" -}}
-{{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "cidr" "except") "required" "cidr" "hint" $hint) -}}
+{{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "cidr" "except") "required" (list "cidr") "hint" $hint) -}}
 {{- else if not (and (kindIs "map" $value) (empty $value)) -}}
 {{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "matchLabels" "matchExpressions") "hint" $hint) -}}
+{{- if hasKey $value "matchExpressions" -}}
+{{- if not (kindIs "slice" $value.matchExpressions) -}}
+{{- fail (printf "%s.matchExpressions must be a list, got %s. %s" $partAt (kindOf $value.matchExpressions) $hint) -}}
+{{- end -}}
+{{- range $k, $expr := $value.matchExpressions -}}
+{{- $exprAt := printf "%s.matchExpressions[%d]" $partAt $k -}}
+{{- include "aegis.networkPolicyMap" (dict "at" $exprAt "node" $expr "keys" (list "key" "operator" "values") "required" (list "key" "operator") "hint" $hint) -}}
+{{- if kindIs "slice" $expr.values -}}
+{{- range $v, $text := $expr.values -}}
+{{- if kindIs "invalid" $text -}}
+{{- fail (printf "%s.values[%d] is null: Kubernetes would read it as an empty text, and NotIn would match more than written. %s" $exprAt $v $hint) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -403,9 +422,10 @@ A new field of the NetworkPolicy API needs its key added here.
 ----------------------------------------------------------------------
 aegis.networkPolicyMap — Internal. One map of a NetworkPolicy rule: not
 null nor empty, only known keys, each one with a value, and the required
-key present.
+keys present. An unknown key is shown only when it is a plain name: a
+missing space ("cidr:10.0.0.0/8") makes a key that holds the value.
 Parameters: (dict "at" <path> "node" <value> "keys" <accepted keys>
-  "required" <key, optional> "mayBeEmpty" <keys that accept {}, optional>
+  "required" <list of keys, optional> "mayBeEmpty" <keys that accept {}, optional>
   "hint" <end of the message>)
 ----------------------------------------------------------------------
 */}}
@@ -419,7 +439,8 @@ Parameters: (dict "at" <path> "node" <value> "keys" <accepted keys>
 {{- $mayBeEmpty := .mayBeEmpty | default list -}}
 {{- range $key := keys .node | sortAlpha -}}
 {{- if not (has $key $.keys) -}}
-{{- fail (printf "%s has the unknown key %q (accepted: %s): Kubernetes would drop it and accept a wider rule, up to allowing all traffic. %s" $.at (regexFind "(?s)^.{0,32}" $key) (join ", " $.keys) $.hint) -}}
+{{- $shown := ternary (printf "the unknown key %q" $key) "an unknown key" (regexMatch "^[A-Za-z]{1,32}$" $key) -}}
+{{- fail (printf "%s has %s (accepted: %s): Kubernetes would drop it and accept a wider rule, up to allowing all traffic. %s" $.at $shown (join ", " $.keys) $.hint) -}}
 {{- end -}}
 {{- $value := index $.node $key -}}
 {{- $sized := or (kindIs "map" $value) (kindIs "slice" $value) (kindIs "string" $value) -}}
@@ -427,8 +448,10 @@ Parameters: (dict "at" <path> "node" <value> "keys" <accepted keys>
 {{- fail (printf "%s.%s is null or empty: %s. Give it a value or remove the key. %s" $.at $key $why $.hint) -}}
 {{- end -}}
 {{- end -}}
-{{- if and .required (not (hasKey .node .required)) -}}
-{{- fail (printf "%s has no %s: %s. %s" .at .required $why .hint) -}}
+{{- range $key := .required | default list -}}
+{{- if not (hasKey $.node $key) -}}
+{{- fail (printf "%s has no %s: %s. %s" $.at $key $why $.hint) -}}
+{{- end -}}
 {{- end -}}
 {{- end }}
 
