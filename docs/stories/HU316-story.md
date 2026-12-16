@@ -208,6 +208,8 @@ Nenhum outro arquivo muda.
 
 ## Perguntas para o Gate 2
 
+> **Gate 2 aprovado em 2026-12-16 com as cinco recomendações.**
+
 1. **Recusar chave desconhecida ou sem valor em todos os níveis da regra (D3), ou só a regra inteira vazia (D2)?** Recomendo todos os níveis: sem isso, `expect` no lugar de `except` continua abrindo as redes internas (M10).
 2. **Recusar também o `{}` escrito de propósito?** Recomendo sim. Quem quer liberar tudo tem a forma explícita do D4.
 3. **Guarda na `_library`, valendo para os 22 charts?** Recomendo sim. Nenhum value atual do repo é recusado, e o AC1 prova isso.
@@ -222,3 +224,4 @@ Nenhum outro arquivo muda.
 - **HU313** (0.6.0): booleanos só como `true` ou `false`; `networkPolicy.enabled` nulo já é recusado no agent.
 - **HU314** (0.7.0): tirou do `values.yaml` a dica do `egress[1]=null`; o review dela achou este problema.
 - **2026-12-16, Gate 1:** aprovado pelo dev como Security-Critical, depois da prova no k3s local.
+- **2026-12-16, Gate 2:** aprovado pelo dev com as recomendações. Q1: todos os níveis. Q2: `{}` recusado. Q3: guarda na `_library`. Q4: `aegis-synthetics-browser` em card próprio. Q5: 0.8.0.
