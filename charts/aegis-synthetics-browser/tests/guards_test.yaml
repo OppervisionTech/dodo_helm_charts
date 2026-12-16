@@ -1,0 +1,200 @@
+# HU318: values that would open the network of the browser, or turn on private
+# targets by mistake, fail the render. Nulls, --set by position and messages
+# without values are in scripts/render-checks.sh.
+suite: aegis-synthetics-browser guards (HU318)
+templates:
+  - templates/networkpolicy.yaml
+  - templates/deployment.yaml
+tests:
+  # AC1
+  # The whole spec: a missing policy type, another rule or another pod
+  # selector would open the network with the default values.
+  - it: renders the default policy
+    template: templates/networkpolicy.yaml
+    release:
+      name: t
+    asserts:
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: aegis-synthetics-browser
+                app.kubernetes.io/instance: t
+            policyTypes: [Ingress, Egress]
+            ingress:
+              - from:
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: aegis-ai-core
+                ports:
+                  - {protocol: TCP, port: 8090}
+            egress:
+              - to:
+                  - namespaceSelector: {}
+                    podSelector:
+                      matchLabels:
+                        k8s-app: kube-dns
+                ports:
+                  - {protocol: UDP, port: 53}
+                  - {protocol: TCP, port: 53}
+              - to:
+                  - ipBlock:
+                      cidr: 0.0.0.0/0
+                      except:
+                        - 10.0.0.0/8
+                        - 172.16.0.0/12
+                        - 192.168.0.0/16
+                        - 169.254.0.0/16
+                        - 100.64.0.0/10
+                        - 127.0.0.0/8
+                ports:
+                  - {protocol: TCP, port: 80}
+                  - {protocol: TCP, port: 443}
+
+  # AC2, SAC1
+  - it: refuses empty privateRanges
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.privateRanges: []
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.privateRanges must have 10\.0\.0\.0/8, 172\.16\.0\.0/12, 192\.168\.0\.0/16, 169\.254\.0\.0/16, 100\.64\.0\.0/10, 127\.0\.0\.0/8'
+  - it: refuses privateRanges without the metadata range
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.privateRanges: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 127.0.0.0/8]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.privateRanges must have 169\.254\.0\.0/16\.'
+  - it: refuses privateRanges that is text
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.privateRanges: 10.0.0.0/8
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.privateRanges must be a list, got string'
+  - it: keeps other ranges and another order
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.privateRanges: &ranges
+        - 198.18.0.0/15
+        - 127.0.0.0/8
+        - 100.64.0.0/10
+        - 169.254.0.0/16
+        - 192.168.0.0/16
+        - 172.16.0.0/12
+        - 10.0.0.0/8
+    asserts:
+      - equal:
+          path: spec.egress[1].to[0].ipBlock.except
+          value: *ranges
+
+  # AC3, SAC2
+  - it: refuses empty publicPorts
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.publicPorts: []
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.publicPorts must have at least one port'
+  - it: refuses publicPorts that is a number
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.publicPorts: 443
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.publicPorts must be a list, got float64'
+  - it: refuses a port as text, which could add fields to the rule
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.publicPorts: [443, "80, endPort: 65535"]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.publicPorts\[1\] must be a number, got string'
+  - it: renders the ports in the list and no other
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.publicPorts: [80, 443, 8443]
+    asserts:
+      - equal:
+          path: spec.egress[1].ports
+          value:
+            - {protocol: TCP, port: 80}
+            - {protocol: TCP, port: 443}
+            - {protocol: TCP, port: 8443}
+
+  # AC4
+  - it: refuses aiCoreSelector that is text
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.aiCoreSelector: aegis-ai-core
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.aiCoreSelector must be a map of labels, got string'
+
+  # AC5, SAC3
+  # Helm renders networkpolicy.yaml first, so the error comes from there.
+  - it: refuses allowPrivateTargets as text
+    template: templates/networkpolicy.yaml
+    set:
+      runner.allowPrivateTargets: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^runner\.allowPrivateTargets must be true or false, got string'
+  - it: refuses networkPolicy.enabled as text
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be true or false, got string'
+  # A number from a file is float64; --set gives int64 (render-checks.sh).
+  - it: refuses allowPrivateTargets as a number
+    template: templates/networkpolicy.yaml
+    set:
+      runner.allowPrivateTargets: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^runner\.allowPrivateTargets must be true or false, got float64'
+  - it: refuses networkPolicy.enabled as a number
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be true or false, got float64'
+  - it: turns on private targets only with true
+    template: templates/deployment.yaml
+    set:
+      runner.allowPrivateTargets: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SYNTHETICS_ALLOW_PRIVATE_TARGETS, value: "true"}
+  - it: has no private targets by default
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SYNTHETICS_ALLOW_PRIVATE_TARGETS}
+          any: true
+
+  # AC6
+  - it: ignores the lists when the NetworkPolicy is off
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: false
+      networkPolicy.privateRanges: []
+      networkPolicy.publicPorts: []
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: checks the booleans when the NetworkPolicy is off
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: false
+      runner.allowPrivateTargets: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^runner\.allowPrivateTargets must be true or false, got string'

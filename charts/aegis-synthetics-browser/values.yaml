@@ -65,11 +65,20 @@ runner:
   tokenSecretName: "synthetics-browser-token"
   tokenSecretKey: "token"
   # NEVER true outside a dev cluster: lets checks reach private addresses.
+  # Only true or false, without quotes. The NetworkPolicy below still blocks
+  # the private ranges: in a dev cluster that needs them, turn it off too.
   allowPrivateTargets: false
 
 # The runner opens customer-supplied URLs: it may only talk to the public
 # internet (80/443) and DNS, never to cluster or private ranges, and only
-# dodo_ai_core may call it.
+# dodo_ai_core may call it. To change a list, write the whole list in a values
+# file: --set on one item drops the others. The chart refuses:
+# - privateRanges without the six ranges below. Add the pod, service and node
+#   ranges of the cluster when they are outside them.
+# - publicPorts that is empty or has an item that is not a number.
+# - aiCoreSelector without a label, which would mean every pod of the namespace.
+#   Helm adds a label to the default one, and the pod needs both. To replace
+#   the default label, also set app.kubernetes.io/name to null.
 networkPolicy:
   enabled: true
   aiCoreSelector:

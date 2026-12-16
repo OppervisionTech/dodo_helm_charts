@@ -1,0 +1,12 @@
+# HU318: deployment.yaml calls the guard too. Helm renders networkpolicy.yaml
+# first, so only a suite with this one template sees the call.
+suite: aegis-synthetics-browser deployment guard (HU318)
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: refuses allowPrivateTargets as text
+    set:
+      runner.allowPrivateTargets: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^runner\.allowPrivateTargets must be true or false, got string'

@@ -20,6 +20,8 @@
 #   --set, and the SAC1 matrix of endpoints against Secret combinations.
 # - NetworkPolicy rules (HU316): nulls, --set by position in a list, the keys
 #   that Kubernetes would drop, and every chart that uses the library helper.
+# - aegis-synthetics-browser (HU318): values that would open the network of the
+#   browser or turn on private targets.
 #
 # Usage: scripts/render-checks.sh   (from the repo root, or anywhere)
 set -euo pipefail
@@ -111,7 +113,7 @@ expect_fail() {
   ok "${name}"
 }
 
-for chart in aegis-agent aegis-ingestor; do
+for chart in aegis-agent aegis-ingestor aegis-synthetics-browser; do
   helm dependency build --skip-refresh "charts/${chart}" >/dev/null
 done
 
@@ -1011,6 +1013,113 @@ for chart in ${np_charts}; do
       --set networkPolicy.enabled=true --set "networkPolicy.${dir}[0]=null"
   done
 done
+
+echo "--- aegis-synthetics-browser: values that would open its network (HU318)"
+# sb_refused <name> <regex of the error> <helm args...>
+# SAC4: no message may show the marker values (198.51.100.x, marker-label).
+sb_refused() {
+  local name=$1 pattern=$2
+  shift 2
+  expect_fail "synthetics-browser: ${name}" aegis-synthetics-browser "${pattern}" \
+    'YAML parse error|nil pointer|198\.51\.100|marker-label' "$@"
+}
+sb_ranges=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 127.0.0.0/8)
+
+# AC2, SAC1: the private ranges (M2, M3 in the story).
+sb_refused "null privateRanges" 'networkPolicy\.privateRanges must be a list, got null' \
+  --set networkPolicy.privateRanges=null
+sb_refused "privateRanges[0] from --set drops the other ranges" \
+  'networkPolicy\.privateRanges must have 172\.16\.0\.0/12, 192\.168\.0\.0/16, 169\.254\.0\.0/16, 100\.64\.0\.0/10, 127\.0\.0\.0/8\..*--set' \
+  --set 'networkPolicy.privateRanges[0]=10.0.0.0/8'
+sb_refused "a range added with --set leaves nulls" 'networkPolicy\.privateRanges\[0\] must be text, got null' \
+  --set 'networkPolicy.privateRanges[6]=198.51.100.0/24'
+sb_refused "privateRanges that is a map" 'networkPolicy\.privateRanges must be a list, got map' \
+  --set-json 'networkPolicy.privateRanges={"a":"198.51.100.0/24"}'
+sb_refused "privateRanges that is text" 'networkPolicy\.privateRanges must be a list, got string' \
+  --set networkPolicy.privateRanges=198.51.100.0/24
+for missing in "${sb_ranges[@]}"; do
+  json=$(printf '%s\n' "${sb_ranges[@]}" 198.51.100.0/24 | grep -vxF "${missing}" | sed 's/.*/"&"/' | paste -sd, -)
+  sb_refused "privateRanges without ${missing}" "networkPolicy\\.privateRanges must have ${missing//./\\.}\\. " \
+    --set-json "networkPolicy.privateRanges=[${json}]"
+done
+json=$(printf '%s\n' "${sb_ranges[@]}" | sed 's/.*/"&"/' | paste -sd, -)
+sb_refused "null after the six ranges" 'networkPolicy\.privateRanges\[6\] must be text, got null' \
+  --set-json "networkPolicy.privateRanges=[${json},null]"
+sb_refused "a map after the six ranges" 'networkPolicy\.privateRanges\[6\] must be text, got map' \
+  --set-json "networkPolicy.privateRanges=[${json},{\"marker-label\":\"198.51.100.0/24\"}]"
+expect_render "synthetics-browser: a range after the six" aegis-synthetics-browser '^ +- 198\.51\.100\.0/24$' \
+  --set-json "networkPolicy.privateRanges=[${json},\"198.51.100.0/24\"]"
+
+# AC3, SAC2: the ports (M4, M5, M6, M11).
+sb_refused "null publicPorts" 'networkPolicy\.publicPorts must be a list, got null' --set networkPolicy.publicPorts=null
+sb_refused "empty publicPorts" 'networkPolicy\.publicPorts must have at least one port' --set-json 'networkPolicy.publicPorts=[]'
+sb_refused "publicPorts that is a number from --set" 'networkPolicy\.publicPorts must be a list, got int64' --set networkPolicy.publicPorts=443
+sb_refused "publicPorts that is text" 'networkPolicy\.publicPorts must be a list, got string' --set networkPolicy.publicPorts=marker-label
+sb_refused "publicPorts that is a map" 'networkPolicy\.publicPorts must be a list, got map' --set-json 'networkPolicy.publicPorts={"a":443}'
+sb_refused "null port from --set" 'networkPolicy\.publicPorts\[0\] must be a number, got null' --set 'networkPolicy.publicPorts[1]=null'
+sb_refused "null port after a valid one" 'networkPolicy\.publicPorts\[1\] must be a number, got null' --set-json 'networkPolicy.publicPorts=[443,null]'
+sb_refused "port as text" 'networkPolicy\.publicPorts\[0\] must be a number, got string' --set-string 'networkPolicy.publicPorts[0]=443'
+sb_refused "empty text as a port" 'networkPolicy\.publicPorts\[0\] must be a number, got string' --set-json 'networkPolicy.publicPorts=[""]'
+sb_refused "text that adds a field" 'networkPolicy\.publicPorts\[0\] must be a number, got string' --set-json 'networkPolicy.publicPorts=["80, endPort: 65535, marker-label: 1"]'
+sb_refused "port that is a map" 'networkPolicy\.publicPorts\[0\] must be a number, got map' --set-json 'networkPolicy.publicPorts=[{"marker-label":443}]'
+sb_refused "port that is true" 'networkPolicy\.publicPorts\[0\] must be a number, got bool' --set-json 'networkPolicy.publicPorts=[true]'
+expect_render_without "synthetics-browser: one port from --set" aegis-synthetics-browser \
+  '\{protocol: TCP, port: 443\}$' 'port: 80\}' --set 'networkPolicy.publicPorts[0]=443'
+
+# AC4: who may call the runner (M7).
+sb_refused "null aiCoreSelector" 'networkPolicy\.aiCoreSelector must be a map of labels, got null' --set networkPolicy.aiCoreSelector=null
+sb_refused "aiCoreSelector whose only key is null" 'networkPolicy\.aiCoreSelector must have at least one label' \
+  --set 'networkPolicy.aiCoreSelector.app\.kubernetes\.io/name=null'
+sb_refused "aiCoreSelector that is text" 'networkPolicy\.aiCoreSelector must be a map of labels, got string' --set networkPolicy.aiCoreSelector=marker-label
+sb_refused "aiCoreSelector that is a list" 'networkPolicy\.aiCoreSelector must be a map of labels, got slice' --set-json 'networkPolicy.aiCoreSelector=["marker-label"]'
+sb_refused "null label next to a valid one" 'networkPolicy\.aiCoreSelector has a label that is not text, got null' \
+  --set-json 'networkPolicy.aiCoreSelector={"app":"marker-label","marker-label":null}'
+# The YAML merge key: toYaml writes it without quotes, and it disappears.
+for merge in '{}' '[]' '[{}]'; do
+  sb_refused "merge key ${merge} in aiCoreSelector" 'networkPolicy\.aiCoreSelector has a label that is not text, got (map|slice)' \
+    --set-json "networkPolicy.aiCoreSelector={\"<<\":${merge},\"app.kubernetes.io/name\":null}"
+done
+sb_refused "label that is a number" 'networkPolicy\.aiCoreSelector has a label that is not text, got int64' --set networkPolicy.aiCoreSelector.team=1
+# Helm merges maps: a new label narrows the selector, and a null drops the default one.
+expect_render "synthetics-browser: another label in aiCoreSelector" aegis-synthetics-browser '^ +team: a$' --set networkPolicy.aiCoreSelector.team=a
+expect_render "synthetics-browser: the default label stays with another one" aegis-synthetics-browser \
+  '^ {14}app\.kubernetes\.io/name: aegis-ai-core$' --set networkPolicy.aiCoreSelector.team=a
+expect_render_without "synthetics-browser: a null drops the default label" aegis-synthetics-browser '^ +team: a$' \
+  '^ {14}app\.kubernetes\.io/name: aegis-ai-core$' \
+  --set networkPolicy.aiCoreSelector.team=a --set 'networkPolicy.aiCoreSelector.app\.kubernetes\.io/name=null'
+
+# The port of the ingress rule: without it, every port; text could add fields.
+sb_refused "null runner.port" 'runner\.port must be a number, got null' --set runner.port=null
+sb_refused "empty runner.port" 'runner\.port must be a number, got string' --set runner.port=
+sb_refused "runner.port as text" 'runner\.port must be a number, got string' --set-string runner.port=8090
+sb_refused "runner.port that adds fields" 'runner\.port must be a number, got string' \
+  --set-json 'runner.port="8090\n  ingress: [{}]\n  foo: marker-label"'
+expect_render "synthetics-browser: another runner.port" aegis-synthetics-browser '^ +port: 9090$' --set runner.port=9090
+
+# AC5, SAC3: booleans (M8, M9).
+for path in runner.allowPrivateTargets networkPolicy.enabled; do
+  for value in false true no marker-label ''; do
+    sb_refused "${path} as the text '${value}'" "${path/./\\.} must be true or false, got string" --set-string "${path}=${value}"
+  done
+  sb_refused "${path} null" "${path/./\\.} must be true or false, got null" --set "${path}=null"
+  sb_refused "${path} as a number" "${path/./\\.} must be true or false, got int64" --set "${path}=1"
+  sb_refused "${path} as an empty list" "${path/./\\.} must be true or false, got slice" --set-json "${path}=[]"
+  sb_refused "${path} as a list" "${path/./\\.} must be true or false, got slice" --set-json "${path}=[\"marker-label\"]"
+  sb_refused "${path} as a map" "${path/./\\.} must be true or false, got map" --set-json "${path}={\"a\":\"marker-label\"}"
+  sb_refused "${path%%.*} null" "${path%%.*} must be a map, got null" --set "${path%%.*}=null"
+  sb_refused "${path%%.*} as text" "${path%%.*} must be a map, got string" --set "${path%%.*}=marker-label"
+done
+expect_render_without "synthetics-browser: no private targets with false" aegis-synthetics-browser \
+  '^kind: Deployment$' 'SYNTHETICS_ALLOW_PRIVATE_TARGETS' --set runner.allowPrivateTargets=false
+expect_render "synthetics-browser: private targets with true" aegis-synthetics-browser \
+  'name: SYNTHETICS_ALLOW_PRIVATE_TARGETS$' --set runner.allowPrivateTargets=true
+# D7: the six ranges are required with private targets too.
+sb_refused "private targets with a short list" 'networkPolicy\.privateRanges must have 10\.0\.0\.0/8' \
+  --set runner.allowPrivateTargets=true --set-json 'networkPolicy.privateRanges=[]'
+
+# AC6: with the policy off only the booleans are checked.
+expect_render_without "synthetics-browser: no policy and null lists" aegis-synthetics-browser '^kind: Deployment$' '^kind: NetworkPolicy$' \
+  --set networkPolicy.enabled=false --set networkPolicy.privateRanges=null --set networkPolicy.publicPorts=null --set networkPolicy.aiCoreSelector=null
 
 if [ "${fails}" -gt 0 ]; then
   echo "${fails} render check(s) failed"
