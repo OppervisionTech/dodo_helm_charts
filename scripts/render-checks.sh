@@ -1070,9 +1070,23 @@ sb_refused "aiCoreSelector whose only key is null" 'networkPolicy\.aiCoreSelecto
   --set 'networkPolicy.aiCoreSelector.app\.kubernetes\.io/name=null'
 sb_refused "aiCoreSelector that is text" 'networkPolicy\.aiCoreSelector must be a map of labels, got string' --set networkPolicy.aiCoreSelector=marker-label
 sb_refused "aiCoreSelector that is a list" 'networkPolicy\.aiCoreSelector must be a map of labels, got slice' --set-json 'networkPolicy.aiCoreSelector=["marker-label"]'
-sb_refused "null label next to a valid one" 'networkPolicy\.aiCoreSelector has a label without a value' \
+sb_refused "null label next to a valid one" 'networkPolicy\.aiCoreSelector has a label that is not text, got null' \
   --set-json 'networkPolicy.aiCoreSelector={"app":"marker-label","marker-label":null}'
+# The YAML merge key: toYaml writes it without quotes, and it disappears.
+for merge in '{}' '[]' '[{}]'; do
+  sb_refused "merge key ${merge} in aiCoreSelector" 'networkPolicy\.aiCoreSelector has a label that is not text, got (map|slice)' \
+    --set-json "networkPolicy.aiCoreSelector={\"<<\":${merge},\"app.kubernetes.io/name\":null}"
+done
+sb_refused "label that is a number" 'networkPolicy\.aiCoreSelector has a label that is not text, got int64' --set networkPolicy.aiCoreSelector.team=1
 expect_render "synthetics-browser: another label in aiCoreSelector" aegis-synthetics-browser '^ +team: a$' --set networkPolicy.aiCoreSelector.team=a
+
+# The port of the ingress rule: without it, every port; text could add fields.
+sb_refused "null runner.port" 'runner\.port must be a number, got null' --set runner.port=null
+sb_refused "empty runner.port" 'runner\.port must be a number, got string' --set runner.port=
+sb_refused "runner.port as text" 'runner\.port must be a number, got string' --set-string runner.port=8090
+sb_refused "runner.port that adds fields" 'runner\.port must be a number, got string' \
+  --set-json 'runner.port="8090\n  ingress: [{}]\n  foo: marker-label"'
+expect_render "synthetics-browser: another runner.port" aegis-synthetics-browser '^ +port: 9090$' --set runner.port=9090
 
 # AC5, SAC3: booleans (M8, M9).
 for path in runner.allowPrivateTargets networkPolicy.enabled; do
