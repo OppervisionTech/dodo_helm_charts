@@ -274,8 +274,8 @@ networkPolicy:
     # the defaults. To change the rules, write the whole networkPolicy.egress
     # list in a values file: --set on one item drops these default rules and
     # leaves the items before it null. The chart refuses a null or empty rule, an
-    # unknown key and a key without a value, which Kubernetes would read as a
-    # wider rule, up to allowing everything. To allow everything on purpose:
+    # unknown key and a key without a value: Kubernetes would not apply the rule
+    # as written, and could allow everything. To allow everything on purpose:
     #   - to: [{ipBlock: {cidr: 0.0.0.0/0}}]
     - ports:
         - protocol: TCP

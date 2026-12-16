@@ -80,7 +80,7 @@
 | D4 | **Liberar tudo continua possível, de forma explícita:** `to: [{ipBlock: {cidr: 0.0.0.0/0}}]` (e `::/0` em IPv6), sem `ports`, ou `networkPolicy.enabled: false` | Quem quer abrir escreve isso, e a intenção fica visível na revisão (Q2) |
 | D5 | **`egress` e `ingress` só podem ser lista, nulo ou ausente.** Nulo, ausente e `[]` continuam iguais a hoje: nenhuma regra, tudo fechado | M16 já falha para o lado seguro. Texto e mapa (M15) passam a ter mensagem do chart no lugar de erro de YAML |
 | D6 | **O conteúdo dos valores fica com a API:** formato de CIDR, número de porta, labels e operadores | A API já recusa o que é inválido (M14). Repetir isso no chart cria duas fontes da verdade |
-| D7 | **Mensagem em inglês (chart público), com o caminho e a posição,** por exemplo `networkPolicy.egress[1]`, o motivo e a correção: repetir a lista inteira num arquivo de values, porque `--set` num item troca a lista toda. Mostra o nome da chave só quando são letras (até 32), nunca valores: sem o espaço, `cidr:10.0.0.0/8` vira uma chave (achado A4) | O caso M3 só se entende sabendo que o `--set` troca a lista. Valores podem trazer faixas de rede do cliente |
+| D7 | **Mensagem em inglês (chart público), com o caminho e a posição,** por exemplo `networkPolicy.egress[1]`, o motivo e a correção: repetir a lista inteira num arquivo de values, porque `--set` num item troca a lista padrão do chart. A forma de liberar tudo só aparece quando algo é nulo ou vazio. Mostra o nome da chave só quando são letras (até 32), nunca valores: sem o espaço, `cidr:10.0.0.0/8` vira uma chave (achado A4) | O caso M3 só se entende sabendo que o `--set` troca a lista. Valores podem trazer faixas de rede do cliente |
 | D8 | **`aegis-agent` de 0.7.0 para 0.8.0, `appVersion` igual.** A `_library` fica em 0.1.0, como nas HUs anteriores | Um upgrade que passava pode falhar e exigir ação: sobe o minor, como nas HU293, HU313 e HU314. A dependência é `file://`; mudar a versão da `_library` mexeria em todos os `Chart.lock` sem efeito (Q5) |
 | D9 | **README e `values.yaml`:** nota de upgrade para 0.8.0, o jeito certo de mudar regras e o exemplo do D4 | O upgrade com regra vazia passa a falhar |
 
@@ -104,6 +104,7 @@
 - A NetworkPolicy só vale com um CNI que a aplique. O chart não tem como conferir isso.
 - Nomes de template são globais no Helm. Num chart pai com uma `_library` antiga, os charts internos podem perder a guarda. O `aegis-agent`, que é o chart público, se protege (achado A1).
 - Chave repetida no mesmo mapa do YAML: vale a última, e o chart não vê a outra. O README sugere o `yamllint`.
+- O `helm-ci.yml` só roda quando `charts/` ou `values/` mudam: um PR que mexa só em `scripts/` não roda o `render-checks.sh`. Já era assim antes desta HU.
 - Erro no nome da própria lista (`networkPolicy.egres`): o chart mantém as regras padrão.
 
 ---
@@ -113,7 +114,7 @@
 ### AC1 — O render válido não muda
 - **DADO** os 22 charts que usam o helper, com os values padrão e com cada `values-*.yaml` do repo
 - **QUANDO** comparo o render do `main` (`751a899`) com o da branch
-- **ENTÃO** só mudam a versão do `aegis-agent` (label `helm.sh/chart`) e o horário da anotação `deploy-timestamp`.
+- **ENTÃO** só mudam a versão do `aegis-agent` (label `helm.sh/chart`, e por causa dele o `checksum/config`) e o horário da anotação `deploy-timestamp`.
 
 ### AC2 — Regra que não restringe nada é recusada
 - **DADO** `egress` ou `ingress` com um item nulo, `{}`, texto, `{ports: []}`, `{to: []}` ou `{from: []}`
@@ -144,7 +145,7 @@
 - **ENTÃO** o render passa, sem NetworkPolicy, como hoje.
 
 ### AC8 — Documentação e versão
-- **ENTÃO** o README tem a nota de upgrade para 0.8.0, e o `values.yaml` explica que `--set` num item troca a lista inteira, com o exemplo explícito do D4;
+- **ENTÃO** o README tem a nota de upgrade para 0.8.0, e o `values.yaml` explica que `--set` num item tira as regras padrão, com o exemplo explícito do D4;
 - **E** só o `aegis-agent` muda de versão.
 
 ### AC9 — k3s local
@@ -230,3 +231,12 @@ Nenhum outro arquivo muda.
 - **HU314** (0.7.0): tirou do `values.yaml` a dica do `egress[1]=null`; o review dela achou este problema.
 - **2026-12-16, Gate 1:** aprovado pelo dev como Security-Critical, depois da prova no k3s local.
 - **2026-12-16, Gate 2:** aprovado pelo dev com as recomendações. Q1: todos os níveis. Q2: `{}` recusado. Q3: guarda na `_library`. Q4: `aegis-synthetics-browser` em card próprio. Q5: 0.8.0.
+- **2026-12-16, review adversarial:** dois revisores, nenhum bloqueante. Todos os achados abaixo foram corrigidos com teste, salvo os que viraram risco residual.
+  - **A1 (importante):** num chart pai com uma `_library` antiga, a guarda sumia. O `aegis-agent` passou a chamá-la por conta própria, o que muda a D1.
+  - **A2 (importante):** erro de digitação ou nulo em `matchExpressions` alargava a regra. Entrou na D3.
+  - **A3 (importante, texto):** o SAC3 prometia mais do que o chart garante. Reescrito.
+  - **A4:** uma chave como `cidr:10.0.0.0/8` mostrava o valor na mensagem. Só nomes com letras aparecem (D7).
+  - **B1 (importante):** o exemplo IPv6 do README não era YAML válido sem aspas. O `render-checks.sh` passou a renderizar o exemplo.
+  - **B2 (importante):** quatro mudanças que abririam a política passavam nos testes, e o SAC4 só estava provado para um tipo de mensagem. Casos novos para todas.
+  - **B3:** a lista de charts do `render-checks.sh` podia perder um chart em silêncio. Agora é comparada com os charts que têm `networkPolicy` nos values.
+  - **B4:** a mensagem dizia "regra mais larga" também quando não era, e não listava as chaves aceitas em `ports: [443]`. Corrigida.

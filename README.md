@@ -186,8 +186,9 @@ Docker Hub, público.
 ### Upgrade do `aegis-agent` para 0.8.0: regra de rede vazia é recusada
 
 O Kubernetes lê uma regra nula ou vazia da NetworkPolicy como "libera tudo", e
-descarta uma chave que não conhece, o que deixa a regra mais larga. Até o
-0.7.0, o chart passava essas regras adiante, e o Helm terminava com sucesso.
+descarta uma chave que não conhece: a regra aplicada não é a que foi escrita, e
+quase sempre fica mais larga. Até o 0.7.0, o chart passava essas regras
+adiante, e o Helm terminava com sucesso.
 
 A partir do 0.8.0, o render falha quando uma regra de `networkPolicy.egress` ou
 `networkPolicy.ingress`:
@@ -203,8 +204,9 @@ os pods atuais continuam. Para conferir antes, rode
 
 **Para mudar as regras, escreva a lista inteira num arquivo de values.** Com
 `--set` num item, as regras padrão do chart saem, e os itens anteriores ficam
-nulos.
-Exemplo que mantém a porta 443 e acrescenta a 8443 de uma rede:
+nulos. Exemplo que mantém a porta 443 e acrescenta a 8443 de uma rede. A lista
+padrão tem também a 50051: repita essa regra se o ingestor for interno ao
+cluster.
 
 ```yaml
 networkPolicy:
@@ -221,9 +223,11 @@ networkPolicy:
 ```
 
 Para liberar toda a saída de propósito, escreva isso na regra:
-`- to: [{ipBlock: {cidr: 0.0.0.0/0}}]` (em IPv6, `::/0`). `podSelector: {}` e
-`namespaceSelector: {}` continuam aceitos e significam todos os pods do
-namespace e todos os namespaces. `egress: []` deixa só o DNS. Para todas as
+`- to: [{ipBlock: {cidr: 0.0.0.0/0}}]`. Em IPv6, com aspas:
+`- to: [{ipBlock: {cidr: "::/0"}}]`.
+
+`podSelector: {}` e `namespaceSelector: {}` continuam aceitos e significam
+todos os pods do namespace e todos os namespaces. `egress: []` deixa só o DNS. Para todas as
 portas de um protocolo, escreva a faixa: `port: 1` com `endPort: 65535`.
 
 O chart não vê uma chave repetida no mesmo mapa do YAML: vale a última, e a

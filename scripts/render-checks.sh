@@ -953,7 +953,7 @@ for dir in egress ingress; do
     "To allow everything on purpose, use a rule with only ${peer}: \\[\\{ipBlock: \\{cidr: 0\\.0\\.0\\.0/0\\}\\}\\]" '' \
     --set-json "networkPolicy.${dir}=[{}]"
   expect_fail "networkPolicy.${dir}: a typo does not show how to allow everything" aegis-agent \
-    'Kubernetes would not apply the rule as written' 'To allow everything' \
+    'would drop it and not apply the rule as written' 'To allow everything' \
     --set-json "networkPolicy.${dir}=[{\"prots\":[{\"port\":443}]}]"
 
   # SAC4: a message shows key names (at most 32 characters), never values.
