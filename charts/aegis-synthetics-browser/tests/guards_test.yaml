@@ -7,34 +7,50 @@ templates:
   - templates/deployment.yaml
 tests:
   # AC1
+  # The whole spec: a missing policy type, another rule or another pod
+  # selector would open the network with the default values.
   - it: renders the default policy
     template: templates/networkpolicy.yaml
+    release:
+      name: t
     asserts:
       - equal:
-          path: spec.egress[1]
+          path: spec
           value:
-            to:
-              - ipBlock:
-                  cidr: 0.0.0.0/0
-                  except:
-                    - 10.0.0.0/8
-                    - 172.16.0.0/12
-                    - 192.168.0.0/16
-                    - 169.254.0.0/16
-                    - 100.64.0.0/10
-                    - 127.0.0.0/8
-            ports:
-              - {protocol: TCP, port: 80}
-              - {protocol: TCP, port: 443}
-      - equal:
-          path: spec.ingress
-          value:
-            - from:
-                - podSelector:
-                    matchLabels:
-                      app.kubernetes.io/name: aegis-ai-core
-              ports:
-                - {protocol: TCP, port: 8090}
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: aegis-synthetics-browser
+                app.kubernetes.io/instance: t
+            policyTypes: [Ingress, Egress]
+            ingress:
+              - from:
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: aegis-ai-core
+                ports:
+                  - {protocol: TCP, port: 8090}
+            egress:
+              - to:
+                  - namespaceSelector: {}
+                    podSelector:
+                      matchLabels:
+                        k8s-app: kube-dns
+                ports:
+                  - {protocol: UDP, port: 53}
+                  - {protocol: TCP, port: 53}
+              - to:
+                  - ipBlock:
+                      cidr: 0.0.0.0/0
+                      except:
+                        - 10.0.0.0/8
+                        - 172.16.0.0/12
+                        - 192.168.0.0/16
+                        - 169.254.0.0/16
+                        - 100.64.0.0/10
+                        - 127.0.0.0/8
+                ports:
+                  - {protocol: TCP, port: 80}
+                  - {protocol: TCP, port: 443}
 
   # AC2, SAC1
   - it: refuses empty privateRanges
@@ -133,6 +149,21 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: '^networkPolicy\.enabled must be true or false, got string'
+  # A number from a file is float64; --set gives int64 (render-checks.sh).
+  - it: refuses allowPrivateTargets as a number
+    template: templates/networkpolicy.yaml
+    set:
+      runner.allowPrivateTargets: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^runner\.allowPrivateTargets must be true or false, got float64'
+  - it: refuses networkPolicy.enabled as a number
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.enabled must be true or false, got float64'
   - it: turns on private targets only with true
     template: templates/deployment.yaml
     set:

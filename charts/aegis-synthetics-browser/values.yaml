@@ -76,7 +76,9 @@ runner:
 # - privateRanges without the six ranges below. Add the pod, service and node
 #   ranges of the cluster when they are outside them.
 # - publicPorts that is empty or has an item that is not a number.
-# - an empty aiCoreSelector, which would mean every pod of the namespace.
+# - aiCoreSelector without a label, which would mean every pod of the namespace.
+#   Helm adds a label to the default one, and the pod needs both. To replace
+#   the default label, also set app.kubernetes.io/name to null.
 networkPolicy:
   enabled: true
   aiCoreSelector:

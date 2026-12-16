@@ -71,10 +71,10 @@
 |---|---------|---------------|
 | D1 | **Guarda no próprio chart:** `templates/_guards.tpl`, com o helper `aegis-synthetics-browser.guards`, chamado na primeira linha de `networkpolicy.yaml` e de `deployment.yaml`, fora de qualquer `if` | O template e os values são só deste chart. Nome com o prefixo do chart, porque nomes de template são globais no Helm (HU316, A1) |
 | D2 | **`privateRanges` precisa ser lista e conter as seis faixas padrão,** comparadas como texto. Pode ter outras. A mensagem diz quais faltam | M3 é uma lista válida e curta, que uma checagem de "vazio" não pega. Rejeitado: o chart somar as seis em silêncio, porque o operador que tirou uma faixa não saberia que ela continua (Q1) |
-| D3 | **`publicPorts` precisa ser lista não vazia, com todo item numérico.** Texto é recusado, inclusive `"443"` | Cobre M4, M5, M6 e M11. Com número, nada pode ser injetado. A faixa de 1 a 65535 fica com a API |
-| D4 | **`aiCoreSelector` precisa ser mapa não vazio, sem valor nulo** | M7. O conteúdo dos labels fica com a API |
+| D3 | **`publicPorts` precisa ser lista não vazia, com todo item numérico.** Texto é recusado, inclusive `"443"` | Cobre M4, M5, M6 e M11. Com número, nada pode ser injetado. A faixa de 1 a 65535 fica com a API. **`runner.port` também precisa ser número** (achado A2): nula, a regra de entrada fica sem porta; em texto, injeta campos |
+| D4 | **`aiCoreSelector` precisa ser mapa não vazio, com todo valor em texto** | M7. A chave de merge do YAML (`"<<": {}`) passava como label e deixava o seletor vazio (achado A1). O conteúdo dos labels fica com a API |
 | D5 | **`runner.allowPrivateTargets` e `networkPolicy.enabled` só aceitam `true` ou `false`** | M8 e M9. Mesma regra da HU313 no `aegis-agent` (Q3) |
-| D6 | **Com `networkPolicy.enabled: false`, as listas não são validadas.** Os dois booleanos são sempre | Igual à HU316 (AC7): desligar é escolha explícita |
+| D6 | **Com `networkPolicy.enabled: false`, as listas não são validadas.** Os dois booleanos e a `runner.port` são sempre | Igual à HU316 (AC7): desligar é escolha explícita |
 | D7 | **As seis faixas são exigidas também com `allowPrivateTargets: true`** | Uma regra só, fácil de explicar. Num cluster de desenvolvimento que precise de alvos privados, o operador desliga a NetworkPolicy de propósito, e o proxy continua recusando link-local (Q2) |
 | D8 | **Mensagens em inglês, com o caminho do value e a correção.** Mostram o tipo e a posição, nunca o valor recebido. As faixas que faltam podem aparecer, porque são constantes do chart | Mesmo padrão da HU316 (SAC4) |
 | D9 | **Chart de 0.1.0 para 0.2.0, `appVersion` igual** | Um render que passava pode falhar. Este chart não é publicado: o `helm-publish.yml` só trata o `aegis-agent` (Q4) |
@@ -98,6 +98,8 @@
 - Cluster com rede de pods, serviços ou nós fora das seis faixas, por exemplo com endereço público: o operador precisa acrescentar a faixa. O comentário do `values.yaml` passa a dizer isso.
 - A porta 53 sai para os pods com o label do kube-dns em qualquer namespace. É o comportamento atual.
 - A NetworkPolicy só vale com um CNI que a aplique.
+- `runner.tokenSecretKey` entra sem aspas no `deployment.yaml`: um texto com quebras de linha injeta a variável de alvos privados. Só de propósito, por quem já pode ligar `allowPrivateTargets`.
+- Num chart pai, `nameOverride: aegis-ai-core` no runner, no mesmo release do `aegis-ai-core`, soma a política de saída do ai-core à dele.
 - Os manifestos do `dodo_gitops` foram gerados uma vez a partir do chart. Uma edição direta lá não passa por esta guarda.
 
 ---
@@ -118,15 +120,17 @@
 ### AC3 — `publicPorts`
 - **DADO** a lista nula, `[]`, número, texto ou mapa, ou com item nulo, texto (inclusive M6) ou mapa
 - **ENTÃO** o render falha, citando `networkPolicy.publicPorts` e a posição do item;
+- **E** `runner.port` nula ou em texto também falha;
 - **E** `[443]` e `[80, 443, 8443]` renderizam só essas portas, por arquivo e por `--set`.
 
 ### AC4 — `aiCoreSelector`
 - **DADO** o seletor nulo, em texto, em lista ou com a única chave nula
 - **ENTÃO** o render falha, citando `networkPolicy.aiCoreSelector`;
-- **E** um seletor com outros labels renderiza como escrito.
+- **E** falha com a chave `<<` ou com um label que não é texto;
+- **E** um label a mais se soma ao padrão, porque o Helm junta os mapas. Para trocar o padrão, é preciso anular a chave dele.
 
 ### AC5 — Booleanos
-- **DADO** `runner.allowPrivateTargets` ou `networkPolicy.enabled` em texto, número ou nulo
+- **DADO** `runner.allowPrivateTargets` ou `networkPolicy.enabled` em texto, número, lista, mapa ou nulo
 - **ENTÃO** o render falha, citando o value;
 - **E** `true` e `false` funcionam como hoje.
 
@@ -150,8 +154,8 @@
 
 - **SAC1 — A rede interna nunca abre por lista vazia ou incompleta.** Para M2, M3 e M7, nenhum manifesto é gerado.
 - **SAC2 — Só portas escritas como número.** Para M4, M5 e M6, nenhum manifesto é gerado.
-- **SAC3 — Alvos privados só com `true`.** Nenhum outro valor gera `SYNTHETICS_ALLOW_PRIVATE_TARGETS`.
-- **SAC4 — Mensagem sem valores.** Um CIDR, um label e um texto marcadores, passados em cada campo, não aparecem em nenhum erro.
+- **SAC3 — Alvos privados só com `true`.** Nenhum outro valor de `runner.allowPrivateTargets` gera `SYNTHETICS_ALLOW_PRIVATE_TARGETS`.
+- **SAC4 — Mensagem sem valores.** Um CIDR, um label e um texto marcadores, passados em cada campo, não aparecem em nenhum erro do chart. Um aviso do próprio Helm ("cannot overwrite table") pode mostrar labels, fora do alcance do chart.
 - **SAC5 — Falha fechada no upgrade.** Provado no AC8.
 
 ---
@@ -175,6 +179,7 @@
 | `charts/aegis-synthetics-browser/templates/networkpolicy.yaml` | chama a guarda |
 | `charts/aegis-synthetics-browser/templates/deployment.yaml` | chama a guarda |
 | `charts/aegis-synthetics-browser/tests/guards_test.yaml` | novo |
+| `charts/aegis-synthetics-browser/tests/deployment_guard_test.yaml` | novo (achado B3 do review) |
 | `charts/aegis-synthetics-browser/values.yaml` | comentários do `networkPolicy` e do `allowPrivateTargets` |
 | `charts/aegis-synthetics-browser/Chart.yaml` | 0.2.0 |
 | `scripts/render-checks.sh` | casos com nulo e `--set` |

@@ -1045,6 +1045,8 @@ done
 json=$(printf '%s\n' "${sb_ranges[@]}" | sed 's/.*/"&"/' | paste -sd, -)
 sb_refused "null after the six ranges" 'networkPolicy\.privateRanges\[6\] must be text, got null' \
   --set-json "networkPolicy.privateRanges=[${json},null]"
+sb_refused "a map after the six ranges" 'networkPolicy\.privateRanges\[6\] must be text, got map' \
+  --set-json "networkPolicy.privateRanges=[${json},{\"marker-label\":\"198.51.100.0/24\"}]"
 expect_render "synthetics-browser: a range after the six" aegis-synthetics-browser '^ +- 198\.51\.100\.0/24$' \
   --set-json "networkPolicy.privateRanges=[${json},\"198.51.100.0/24\"]"
 
@@ -1078,7 +1080,13 @@ for merge in '{}' '[]' '[{}]'; do
     --set-json "networkPolicy.aiCoreSelector={\"<<\":${merge},\"app.kubernetes.io/name\":null}"
 done
 sb_refused "label that is a number" 'networkPolicy\.aiCoreSelector has a label that is not text, got int64' --set networkPolicy.aiCoreSelector.team=1
+# Helm merges maps: a new label narrows the selector, and a null drops the default one.
 expect_render "synthetics-browser: another label in aiCoreSelector" aegis-synthetics-browser '^ +team: a$' --set networkPolicy.aiCoreSelector.team=a
+expect_render "synthetics-browser: the default label stays with another one" aegis-synthetics-browser \
+  '^ {14}app\.kubernetes\.io/name: aegis-ai-core$' --set networkPolicy.aiCoreSelector.team=a
+expect_render_without "synthetics-browser: a null drops the default label" aegis-synthetics-browser '^ +team: a$' \
+  '^ {14}app\.kubernetes\.io/name: aegis-ai-core$' \
+  --set networkPolicy.aiCoreSelector.team=a --set 'networkPolicy.aiCoreSelector.app\.kubernetes\.io/name=null'
 
 # The port of the ingress rule: without it, every port; text could add fields.
 sb_refused "null runner.port" 'runner\.port must be a number, got null' --set runner.port=null
@@ -1095,6 +1103,9 @@ for path in runner.allowPrivateTargets networkPolicy.enabled; do
   done
   sb_refused "${path} null" "${path/./\\.} must be true or false, got null" --set "${path}=null"
   sb_refused "${path} as a number" "${path/./\\.} must be true or false, got int64" --set "${path}=1"
+  sb_refused "${path} as an empty list" "${path/./\\.} must be true or false, got slice" --set-json "${path}=[]"
+  sb_refused "${path} as a list" "${path/./\\.} must be true or false, got slice" --set-json "${path}=[\"marker-label\"]"
+  sb_refused "${path} as a map" "${path/./\\.} must be true or false, got map" --set-json "${path}={\"a\":\"marker-label\"}"
   sb_refused "${path%%.*} null" "${path%%.*} must be a map, got null" --set "${path%%.*}=null"
   sb_refused "${path%%.*} as text" "${path%%.*} must be a map, got string" --set "${path%%.*}=marker-label"
 done
