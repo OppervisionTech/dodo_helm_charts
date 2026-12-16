@@ -183,6 +183,56 @@ dois Secrets, o chart recusa a instalação: ver "Upgrade do `aegis-agent` para
 A imagem default (`image.repository`) já aponta para `enzotrevisan9/dodo-agent` no
 Docker Hub, público.
 
+### Upgrade do `aegis-agent` para 0.8.0: regra de rede vazia é recusada
+
+O Kubernetes lê uma regra nula ou vazia da NetworkPolicy como "libera tudo", e
+descarta uma chave que não conhece: a regra aplicada não é a que foi escrita, e
+quase sempre fica mais larga. Até o 0.7.0, o chart passava essas regras
+adiante, e o Helm terminava com sucesso.
+
+A partir do 0.8.0, o render falha quando uma regra de `networkPolicy.egress` ou
+`networkPolicy.ingress`:
+
+- é nula ou `{}`, como as que `--set networkPolicy.egress[1]=null` deixa;
+- tem uma chave desconhecida, como `expect` no lugar de `except`;
+- tem uma chave sem valor, como `ports: []` ou `except: null`;
+- tem uma porta sem `port` ou um `ipBlock` sem `cidr`.
+
+O erro diz qual regra, por exemplo `networkPolicy.egress[1]`. Nada é aplicado:
+os pods atuais continuam. Para conferir antes, rode
+`helm get values <release> -n <namespace>`.
+
+**Para mudar as regras, escreva a lista inteira num arquivo de values.** Com
+`--set` num item, as regras padrão do chart saem, e os itens anteriores ficam
+nulos. Exemplo que mantém a porta 443 e acrescenta a 8443 de uma rede. A lista
+padrão tem também a 50051: repita essa regra se o ingestor for interno ao
+cluster.
+
+```yaml
+networkPolicy:
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 10.20.0.0/16
+      ports:
+        - protocol: TCP
+          port: 8443
+```
+
+Para liberar toda a saída de propósito, escreva isso na regra:
+`- to: [{ipBlock: {cidr: 0.0.0.0/0}}]`. Em IPv6, com aspas:
+`- to: [{ipBlock: {cidr: "::/0"}}]`.
+
+`podSelector: {}` e `namespaceSelector: {}` continuam aceitos e significam
+todos os pods do namespace e todos os namespaces. `egress: []` deixa só o DNS. Para todas as
+portas de um protocolo, escreva a faixa: `port: 1` com `endPort: 65535`.
+
+O chart não vê uma chave repetida no mesmo mapa do YAML: vale a última, e a
+outra some antes do render. O `yamllint` acusa esse caso.
+
 ### Upgrade do `aegis-agent` para 0.7.0: TLS sempre ligado no upstream
 
 Até o 0.6.0, o padrão do chart apontava para `aegis-ingestor:50051` sem
