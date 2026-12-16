@@ -198,7 +198,7 @@
 ### AC11 — Escopo
 - **ENTÃO** o chart vai para 0.7.0 com `appVersion` igual, e nenhum outro chart nem o `_library` muda.
 
-### AC12 — k3s local (feito pelo dev)
+### AC12 — k3s local (validado em 2026-12-16)
 - **DADO** um k3s descartável sem backend
 - **QUANDO** instalo o chart sem values
 - **ENTÃO** o pod fica em `CreateContainerConfigError` citando o Secret `aegis-agent-credentials`, sem CrashLoop do agent
@@ -245,7 +245,7 @@
 3. **GREEN, padrões** (D1, D2, D8): `values.yaml`, `values-staging.yaml`, `values-prod.yaml` e comentários. Commit `fix(HU314): ...`.
 4. **Docs e versão** (D9, D11): README e `Chart.yaml`. Commit `docs(HU314): ...` e `chore(HU314): ...`.
 5. **Validação local** (AC2, AC8, AC9, AC11): ver "Validação".
-6. **k3s local** (AC12): feito pelo dev, resultado registrado nesta story.
+6. **k3s local** (AC12): feito em 2026-12-16, por agente AI a pedido do dev. Resultado em "Resultado do AC12 no k3s local".
 
 ---
 
@@ -309,7 +309,7 @@ Não mudam: `templates/daemonset.yaml` (D5), `networkpolicy.yaml`, `.github/work
 7. AC2: render do `main` (`86c888e`) e da branch com as flags do `get.sh`, nos dois modos, e `diff`.
 8. AC11: `git diff --stat origin/main` só com os arquivos da lista.
 
-### k3s local (dev)
+### k3s local
 - AC12, com cluster descartável e sem backend. Sem API key real: o padrão não deve fazer enrollment de verdade no staging.
 - **Roteiro** (a partir da raiz do repo, na branch; namespace `aegis-agent`):
   1. **Padrão sem Secret:** `helm install a charts/aegis-agent -n aegis-agent --create-namespace`. Esperado: `kubectl -n aegis-agent get pods` em `CreateContainerConfigError`, e `kubectl -n aegis-agent describe pod` com `secret "aegis-agent-credentials" not found`. Sem CrashLoop e sem log do agent (o container nem sobe).
@@ -317,6 +317,11 @@ Não mudam: `templates/daemonset.yaml` (D5), `networkpolicy.yaml`, `.github/work
   3. **`--reuse-values` de um release 0.5.0 padrão:** extraia o chart do `main` antigo (`git archive 86c888e charts | tar -x -C <dir>` e `helm dependency build --skip-refresh <dir>/charts/aegis-agent`) e instale com os padrões: `helm install a <dir>/charts/aegis-agent -n aegis-agent` (o pod entra em CrashLoop com "plaintext upstream", que é o bug). Depois `helm upgrade a charts/aegis-agent -n aegis-agent --reuse-values`. Esperado: o Helm falha com `agent.ingestorEndpoint "aegis-ingestor:50051" needs TLS ... --reset-then-reuse-values`, e `helm history a -n aegis-agent` continua com uma revisão só (SAC6).
   4. **Opcional:** `helm upgrade a charts/aegis-agent -n aegis-agent --reset-then-reuse-values`. Esperado: revisão 2, pod em `CreateContainerConfigError` pelo Secret, como no passo 1.
   5. Apagar o cluster.
+- **Num Mac arm64** (Docker Desktop), o roteiro acima não funciona sem estes ajustes. Eles são só do ambiente, o chart não muda:
+  - **Imagem:** o agent só é publicado para amd64. Reembalar o mesmo conteúdo como arm64 (`FROM scratch` com `COPY --from`), importar no containerd do k3s e marcar com o nome que o chart usa (`ctr images tag`). Assim o passo 1 roda sem nenhum value.
+  - **`/etc/machine-id`:** o container do k3s não tem esse arquivo, e o chart o monta com `hostPath` `type: File`. Criar um no nó antes do passo 1; sem ele, o pod para na montagem e não chega ao erro do Secret.
+  - **`/tmp` gravável:** o Rosetta precisa dele, e o root filesystem do agent é read-only. Nos passos em que o agent roda (2 e a instalação do 0.5.0 no 3), usar um `--post-renderer` que acrescenta um `emptyDir` em `/tmp` só no container `agent` (o mesmo desvio da HU293).
+- **Contexto:** usar kubeconfig próprio e `--kube-context` explícito em todo `helm` e `kubectl`, nunca o contexto padrão da máquina.
 
 ### Staging
 - Nada. O staging não usa este chart (o DaemonSet do agent vem do `dodo_gitops`).
@@ -382,7 +387,7 @@ Branch `fix/HU314-chart-tls-default`, sobre `gh/main` `86c888e` (conferido antes
 - AC6: 8 casos de tipo no unittest; nulos, int64 e bool de `--set` no render-checks; a matriz confere que ConfigMap e DaemonSet concordam no modo.
 - AC7: 10 casos de formato e 5 de enrollment; TLS estático e loopback ignoram o enrollment.
 - AC8, AC11: validação acima. AC9: "renders TLS with the staging/prod values" e as suítes de identidade e security context que usam esses arquivos.
-- AC10: `values.yaml` e README (`dd886bb`). AC12: roteiro em "k3s local (dev)", pendente com o dev.
+- AC10: `values.yaml` e README (`dd886bb`). AC12: roteiro em "k3s local", resultado em "Resultado do AC12 no k3s local".
 - SAC1: matriz do render-checks. SAC2: `verify_server: true` literal; casos "keeps verify_server ... look-alike" (`tls.enabled`, `tls.verifyServer`, `tls.verify_server`, `tls.insecure`, `verifyServer` não mudam nada). SAC3: 14 casos no unittest e os quase-loopback da matriz. SAC4: `notExists hostNetwork` nos casos de loopback, mais os testes antigos. SAC5: `DODO_API_KEY` só como `secretKeyRef` (AC1) e 2 render checks que conferem que o erro não imprime um nome de Secret nem o userinfo de uma URL. SAC6: AC5 no render; o `helm upgrade` de verdade fica no AC12.
 
 ### Desvios e detalhes
@@ -397,7 +402,7 @@ Branch `fix/HU314-chart-tls-default`, sobre `gh/main` `86c888e` (conferido antes
 ### Riscos residuais e pendências
 - **Rebase com a HU313:** conflitos esperados em `Chart.yaml`, README, `_helpers.tpl`, `render-checks.sh` e no caso padrão do `security_context_test.yaml` (Dev Notes). Se a HU313 trouxer `values.schema.json`, os três values entram como `string` aceitando `null`. Se a ordem dos merges mudar, a versão e o "0.6.0 or older" voltam a ser conferidos.
 - **CI:** o kubesec e o job `template` com Helm 3.17 rodam só no CI; aqui foi Helm 3.19.
-- **AC12** (k3s) com o dev. O staging não usa este chart (nada a validar lá).
+- **AC12** (k3s): feito em 2026-12-16, depois do merge. O staging não usa este chart (nada a validar lá).
 - Endpoint com espaço ou `@` no meio continua passando no render com TLS e é recusado pelo agent (D6, rejeitado copiar todas as regras).
 
 ## Correções do review adversarial (2026-12-15, de novo até o Gate 3)
@@ -504,3 +509,25 @@ As 13 mutações da primeira rodada continuam valendo: as guardas delas não mud
   - `helm unittest charts/aegis-agent`: 320/320;
   - `./scripts/render-checks.sh`: todos passam;
   - `helm lint --strict`, `shellcheck` e `yamllint`: limpos.
+
+## Resultado do AC12 no k3s local (2026-12-16)
+
+Os três cenários do AC12 e o passo opcional passaram. Rodado por agente AI a pedido do dev, depois do merge do #78.
+
+### Ambiente
+- **Cluster:** `rancher/k3s:v1.37.3-k3s1` num container Docker privilegiado, um nó arm64, Traefik e metrics-server desligados. Sem backend e sem API key.
+- **Acesso:** kubeconfig próprio, com a API em 127.0.0.1 e o contexto explícito em todo comando.
+- **Charts:** 0.7.0 de `git archive d2b1779` (o merge do #78) e 0.5.0 de `git archive 86c888e`. Helm 3.19.0.
+- **Agent:** 0.3.4, com os ajustes para Mac arm64 descritos em "k3s local".
+
+### Resultados
+1. **Chart 0.7.0 sem values:** pod em `CreateContainerConfigError`, com `secret "aegis-agent-credentials" not found`, depois de 70 s. O init terminou com código 0. O container `agent` ficou com 0 restarts e sem log, porque nem iniciou.
+2. **Os dois Secrets vazios e `localhost:50051`:** pod `Running` por 90 s, com 0 restarts. Nenhuma linha "plaintext upstream" no log. ConfigMap com `enabled: false` e `verify_server: true` no TLS. Os avisos de conexão em `localhost:50051` são os esperados sem backend.
+   - Desvio do roteiro: `agent.disableHealthChecks=true`, por precaução. As probes não foram exercitadas neste cenário.
+3. **Upgrade do 0.5.0 padrão com `--reuse-values`:**
+   - o 0.5.0 reproduziu o bug: `CrashLoopBackOff`, com `validation error: plaintext upstream is only permitted on loopback`;
+   - o Helm recusou o upgrade com a mensagem do D3 (`agent.ingestorEndpoint "aegis-ingestor:50051" needs TLS`, com a dica do `--reset-then-reuse-values`);
+   - `helm history` continuou só com a revisão 1. A geração do DaemonSet e o `resourceVersion` do ConfigMap não mudaram (SAC6).
+4. **Opcional, `--reset-then-reuse-values`:** revisão 2 com o 0.7.0, e o pod em `CreateContainerConfigError` pelo Secret, como no item 1.
+
+**Limpeza:** release, container do k3s com seus volumes anônimos, imagens do agent e kubeconfig apagados. A imagem `rancher/k3s` já existia na máquina e ficou.
