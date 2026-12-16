@@ -20,6 +20,7 @@
 #   --set, and the SAC1 matrix of endpoints against Secret combinations.
 # - NetworkPolicy rules (HU316): nulls, --set by position in a list, the keys
 #   that Kubernetes would drop, and every chart that uses the library helper.
+# - Labels without a value in a NetworkPolicy selector (HU320).
 # - aegis-synthetics-browser (HU318): values that would open the network of the
 #   browser or turn on private targets.
 #
@@ -951,6 +952,12 @@ for dir in egress ingress; do
     np_expr "expression without operator" '{"key":"marker-label"}' ' has no operator'
   done
   np_refused "null label in the second peer" "${dir}" "[{\"${peer}\":[${P},{\"podSelector\":{\"matchLabels\":{\"app\":null}}}]}]" "\\[0\\]\\.${peer}\\[1\\]\\.podSelector\\.matchLabels has a label that is not text, got null"
+  # Second rule, second peer, two selectors, matchExpressions and ports: the
+  # label is checked wherever it is.
+  np_refused "null label in a full second rule" "${dir}" "[{\"ports\":[{\"port\":9090}]},{\"${peer}\":[${P},{\"podSelector\":{\"matchLabels\":{\"app\":\"x\"}},\"namespaceSelector\":{\"matchLabels\":{\"team\":null},\"matchExpressions\":[{\"key\":\"tier\",\"operator\":\"Exists\"}]}}],\"ports\":[{\"port\":9090}]}]" "\\[1\\]\\.${peer}\\[1\\]\\.namespaceSelector\\.matchLabels has a label that is not text, got null"
+  expect_fail "networkPolicy.${dir}: number label from --set" aegis-agent \
+    "networkPolicy\\.${dir}\\[0\\]\\.${peer}\\[0\\]\\.podSelector\\.matchLabels has a label that is not text, got int64" '' \
+    --set "networkPolicy.${dir}[0].${peer}[0].podSelector.matchLabels.app=1"
   expect_fail "networkPolicy.${dir}: null label from --set" aegis-agent \
     "networkPolicy\\.${dir}\\[0\\]\\.${peer}\\[0\\]\\.podSelector\\.matchLabels (has a label that is not text, got null|is null or empty)" '' \
     --set "networkPolicy.${dir}[0].${peer}[0].podSelector.matchLabels.app=null"

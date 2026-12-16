@@ -120,10 +120,18 @@ tests:
         - from:
             - podSelector: {matchLabels: {app: x, empty: "", number: "1", bool: "true", nothing: "null"}}
               namespaceSelector: {matchLabels: {team: a}}
+      networkPolicy.allowDNS: false
+      networkPolicy.egress: &textLabelsTo
+        - to:
+            - podSelector: {matchLabels: {app: x, empty: "", number: "1", bool: "true", nothing: "null"}}
+              namespaceSelector: {matchLabels: {team: a}}
     asserts:
       - equal:
           path: spec.ingress
           value: *textLabels
+      - equal:
+          path: spec.egress
+          value: *textLabelsTo
 
   # AC4
   - it: refuses ingress as a map

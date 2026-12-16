@@ -185,7 +185,7 @@ Docker Hub, público.
 
 ### Upgrade do `aegis-agent` para 0.9.0: label sem valor é recusado
 
-No 0.8.0, um label em branco em `matchLabels` passava pelo chart:
+Até o 0.8.0, um label em branco em `matchLabels` passava pelo chart:
 
 ```yaml
 networkPolicy:
@@ -196,20 +196,26 @@ networkPolicy:
               app:        # sem valor
 ```
 
-Num upgrade que acrescenta essa regra, o label some. O seletor fica vazio, e
-qualquer pod do namespace alcança o agent. Com `namespaceSelector`, qualquer pod
-do cluster. A partir do 0.9.0, o render falha quando um label de `matchLabels`
-não é texto. Para um label vazio de propósito, escreva `""`.
+- **Num upgrade que acrescenta essa regra, o label some.** O seletor fica vazio,
+  e a regra passa a valer para qualquer pod do namespace. Só com
+  `namespaceSelector`, para qualquer pod do cluster.
+- **Numa instalação nova, o label fica com texto vazio,** e a regra não libera
+  os pods que deveria.
+
+A partir do 0.9.0, o render falha quando um label de `matchLabels` não é texto.
+Nada é aplicado: os pods atuais continuam. Para um label vazio de propósito,
+escreva `""`.
 
 **Se o release tem regras com `matchLabels`, confira o que está aplicado:**
 
 ```bash
 kubectl get networkpolicy -n <namespace> \
-  -l app.kubernetes.io/name=aegis-agent -o yaml
+  -l app.kubernetes.io/instance=<release> -o yaml
 ```
 
-Um `podSelector: {}` ou `namespaceSelector: {}` que você não escreveu, ou um
-label que falta, indica o problema. Corrija o value e faça o upgrade.
+Se a lista vier vazia, confira o nome do release e o namespace. Um
+`podSelector: {}` ou `namespaceSelector: {}` que você não escreveu, ou um label
+que falta, indica o problema. Corrija o value e faça o upgrade.
 
 ### Upgrade do `aegis-agent` para 0.8.0: regra de rede vazia é recusada
 
