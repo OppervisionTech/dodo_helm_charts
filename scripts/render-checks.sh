@@ -1020,6 +1020,18 @@ cp -R charts/aegis-agent "${tmp}/parent/charts/"
 expect_render "parent chart: the older helper is the one in use" "${tmp}/parent" '^egress:$'
 expect_fail "parent chart: a null rule is refused with an older library" "${tmp}/parent" \
   'networkPolicy\.egress\[0\] is null or empty' '' --set-json 'aegis-agent.networkPolicy.egress=[null]'
+# The library of 0.8.0 has a guard, without the label check (HU320). Its names
+# must not replace the ones in use, so the names change when the rules change.
+# These two let everything pass. Go ignores a define with an empty body.
+cat >"${tmp}/parent/templates/_old_guards.tpl" <<'EOF'
+{{- define "aegis.networkPolicyGuards" -}}{{- $old := "guards" -}}{{- end }}
+{{- define "aegis.networkPolicyMap" -}}{{- $old := "map" -}}{{- end }}
+EOF
+expect_fail "parent chart: a null label is refused with the library of 0.8.0" "${tmp}/parent" \
+  'networkPolicy\.ingress\[0\]\.from\[0\]\.podSelector\.matchLabels has a label that is not text, got null' '' \
+  --set-json 'aegis-agent.networkPolicy.ingress=[{"from":[{"podSelector":{"matchLabels":{"app":null}}}]}]'
+expect_fail "parent chart: an empty rule is refused with the library of 0.8.0" "${tmp}/parent" \
+  'networkPolicy\.egress\[0\] is null or empty' '' --set-json 'aegis-agent.networkPolicy.egress=[{}]'
 
 # AC6: every chart that uses the library helper, read from the templates. A
 # chart with networkPolicy in its values has to be in the list, except the one
