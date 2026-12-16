@@ -163,6 +163,8 @@ Nenhum outro arquivo muda.
 
 ## Perguntas para o Gate 2
 
+> **Gate 2 aprovado em 2026-12-16 com as duas recomendações.**
+
 1. **Continuar aceitando texto vazio, `app: ""`?** Recomendo sim. É válido no Kubernetes, e as aspas mostram a intenção.
 2. **Versão 0.9.0, e não 0.8.1?** Recomendo 0.9.0: um upgrade que hoje passa pode falhar, e esse é o critério das versões anteriores.
 
@@ -173,3 +175,4 @@ Nenhum outro arquivo muda.
 - **HU316** (0.8.0): criou a guarda. Conferia `matchLabels` vazio, mas não os valores.
 - **HU318:** o review achou a chave de merge do YAML no `aegis-synthetics-browser`, que já exige texto.
 - **2026-12-16, Gate 1:** aprovado pelo dev como Security-Critical.
+- **2026-12-16, Gate 2:** aprovado pelo dev com as recomendações. Q1: `""` aceito. Q2: 0.9.0.
