@@ -246,3 +246,4 @@ Nenhum outro arquivo muda.
   - Upgrade com `egress[1]=null`, `egress[2].ports[0].port=8443` e `ingress[0]=null`: os três falham. Revisão 1, `resourceVersion` da NetworkPolicy e tráfego iguais aos de antes (SAC5).
   - Regra válida para a 8443: 8443 com 3/3, 9999 e entrada com 0/3.
   - Contraprova, chart 0.7.0 com `egress[1]=null`: o upgrade termina com sucesso e a saída abre, 3/3 nas duas portas.
+- **2026-12-16, Gate 3:** aprovado pelo dev.
