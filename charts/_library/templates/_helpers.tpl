@@ -351,6 +351,9 @@ does not know: the rule is not the one written, and Helm only warns. So:
   podSelector: {} or namespaceSelector: {}, which means "all" on purpose.
 - A port entry needs port (without it, every port of the protocol), an
   ipBlock needs cidr, and an expression needs key and operator.
+- Each value of matchLabels is text (HU320). A null label disappears when an
+  upgrade adds the rule, and the YAML merge key ("<<": {}) always does: the
+  selector then matches more pods, or all. An empty text ("") is a valid label.
 What the values mean (CIDR, port numbers, labels, operators) is left to the
 API server, which refuses what is invalid.
 Template names are global: in a parent chart, an older copy of this library
@@ -392,6 +395,16 @@ A new field of the NetworkPolicy API needs its key added here.
 {{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "cidr" "except") "required" (list "cidr") "hint" $hint "open" $open) -}}
 {{- else if not (and (kindIs "map" $value) (empty $value)) -}}
 {{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "matchLabels" "matchExpressions") "hint" $hint "open" $open) -}}
+{{- if hasKey $value "matchLabels" -}}
+{{- if not (kindIs "map" $value.matchLabels) -}}
+{{- fail (printf "%s.matchLabels must be a map, got %s. %s" $partAt (kindOf $value.matchLabels) $hint) -}}
+{{- end -}}
+{{- range $label, $text := $value.matchLabels -}}
+{{- if not (kindIs "string" $text) -}}
+{{- fail (printf "%s.matchLabels has a label that is not text, got %s: the label could disappear, and the rule would match more pods, or all. Give it a text value or remove it. %s" $partAt (ternary "null" (kindOf $text) (kindIs "invalid" $text)) $hint) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if hasKey $value "matchExpressions" -}}
 {{- if not (kindIs "slice" $value.matchExpressions) -}}
 {{- fail (printf "%s.matchExpressions must be a list, got %s. %s" $partAt (kindOf $value.matchExpressions) $hint) -}}
