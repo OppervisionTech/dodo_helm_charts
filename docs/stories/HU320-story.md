@@ -63,9 +63,10 @@ A guarda da HU316 confere se `matchLabels` está vazio, mas não olha os valores
 | D1 | **Todo valor de `matchLabels` precisa ser texto.** A checagem entra no `aegis.networkPolicyGuards`, ao lado da de `matchExpressions` | Cobre M1 a M4 com uma regra. Vale para os 22 charts do helper |
 | D2 | **`matchLabels` precisa ser mapa** | A checagem percorre o mapa. Lista e texto a API já recusa, e aqui ganham uma mensagem clara |
 | D3 | **Texto vazio (`""`) continua aceito** | É um label válido no Kubernetes, e quem escreve as aspas escolheu isso (Q1) |
-| D4 | **A mensagem mostra o caminho e o tipo, sem o nome nem o valor do label** | O nome de um label pode identificar um cliente. Mesmo padrão da HU316 (SAC4) |
+| D4 | **A mensagem da checagem de label mostra o caminho e o tipo, sem o nome nem o valor do label** | O nome de um label pode identificar um cliente. Exceção que já existia: um label escrito direto no seletor, sem o nível `matchLabels`, é tratado como chave desconhecida, e o nome aparece se for só letras (HU316, D7). O valor nunca aparece |
 | D5 | **`aegis-agent` de 0.8.0 para 0.9.0, `appVersion` igual** | Um upgrade que passava pode falhar e exigir ação. Mesmo critério das HU313, HU314 e HU316 (Q2) |
 | D6 | **README:** nota curta de upgrade para 0.9.0, dizendo como conferir um release que já tem a regra | Quem está no 0.8.0 pode estar com a entrada aberta sem saber |
+| D7 | **Os dois helpers mudam de nome:** `aegis.networkPolicyGuardsV2` e `aegis.networkPolicyMapV2`. O nome muda sempre que a regra mudar | Nomes de template são globais no Helm. Num chart pai com a `_library` do 0.8.0, a guarda antiga substituía a nova, e o label em branco voltava a passar (achado A1) |
 
 ---
 
@@ -84,6 +85,10 @@ A guarda da HU316 confere se `matchLabels` está vazio, mas não olha os valores
 **Riscos residuais:**
 - Um release que já foi aplicado com label em branco continua aberto até o próximo upgrade. O README diz como conferir.
 - Os da HU316: chart pai com `_library` antiga nos outros charts, chave repetida no YAML e CNI que não aplica NetworkPolicy.
+- Um caractere de controle (`\x7f`) num texto da lista faz o `toYaml` do Helm devolver vazio: a lista toda some sem erro. A política fica mais fechada, não mais aberta. Já era assim.
+- `nameOverride: "null"` vira nulo no seletor da própria política, que passa a valer para mais pods. Também restringe mais, e já era assim. A correção toca os labels dos 22 charts.
+- `endPort` acima do limite de 32 bits muda de valor no upgrade, num simulador (não medido na API). O intervalo gravado não é maior que o escrito.
+- Formas válidas que a guarda recusa, com mensagem clara: `values: []` com `Exists` e `matchLabels: {}` ao lado de `matchExpressions` (HU316, D3).
 
 ---
 
@@ -97,7 +102,7 @@ A guarda da HU316 confere se `matchLabels` está vazio, mas não olha os valores
 ### AC2 — Label que não é texto é recusado
 - **DADO** `matchLabels` com um valor nulo, `{}`, `[]`, `[{}]`, número, booleano ou mapa, sozinho ou ao lado de um label válido, em `podSelector` e `namespaceSelector`, no egress e no ingress
 - **ENTÃO** o render falha, citando o caminho até `matchLabels` e o tipo recebido;
-- **E** falha também com `--set` de um label nulo.
+- **E** falha também com `--set` de um label nulo, e num chart pai com a `_library` do 0.8.0 (D7).
 
 ### AC3 — `matchLabels` que não é mapa
 - **DADO** `matchLabels` em lista ou texto
@@ -141,7 +146,8 @@ A guarda da HU316 confere se `matchLabels` está vazio, mas não olha os valores
 
 | Arquivo | Mudança |
 |---------|---------|
-| `charts/_library/templates/_helpers.tpl` | checagem de `matchLabels` no `aegis.networkPolicyGuards` |
+| `charts/_library/templates/_helpers.tpl` | checagem de `matchLabels` na guarda, e os nomes novos (D7) |
+| `charts/aegis-agent/templates/networkpolicy.yaml` | chama a guarda pelo nome novo (achado A1, fora da lista aprovada no Gate 2) |
 | `charts/aegis-agent/tests/network_policy_test.yaml` | casos novos |
 | `scripts/render-checks.sh` | casos novos |
 | `charts/aegis-agent/Chart.yaml` | 0.9.0 |
@@ -176,3 +182,8 @@ Nenhum outro arquivo muda.
 - **HU318:** o review achou a chave de merge do YAML no `aegis-synthetics-browser`, que já exige texto.
 - **2026-12-16, Gate 1:** aprovado pelo dev como Security-Critical.
 - **2026-12-16, Gate 2:** aprovado pelo dev com as recomendações. Q1: `""` aceito. Q2: 0.9.0.
+- **2026-12-16, review adversarial:** dois revisores, nenhum bloqueante. O revisor A fez cerca de 5.400 renders com valores estranhos e não achou política mais larga com o chart sozinho.
+  - **A1 (importante):** num chart pai com a `_library` do 0.8.0, a guarda antiga substituía a nova. Corrigido com os nomes novos (D7).
+  - **B1 (importante):** o comando do README não achava a NetworkPolicy com `nameOverride`. Agora usa o nome do release.
+  - **B2 (importante):** cinco mudanças que reabririam o label nulo passavam nos testes, como checar só a primeira regra. Um caso com a regra completa cobre todas.
+  - Os demais, menores, foram corrigidos ou viraram risco residual.

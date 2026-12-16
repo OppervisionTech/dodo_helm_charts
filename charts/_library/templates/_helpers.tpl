@@ -341,7 +341,7 @@ securityContext:
 
 {{/*
 ----------------------------------------------------------------------
-aegis.networkPolicyGuards — Internal. Fails the render when a rule of
+aegis.networkPolicyGuardsV2 — Internal. Fails the render when a rule of
 .Values.networkPolicy.egress or ingress would open the policy (HU316).
 Kubernetes reads a null or empty rule as "allow all", and drops a key it
 does not know: the rule is not the one written, and Helm only warns. So:
@@ -359,11 +359,14 @@ API server, which refuses what is invalid.
 Template names are global: in a parent chart, an older copy of this library
 can replace aegis.networkPolicy, without this guard. A chart that clients
 put in their own charts (aegis-agent) also calls this guard itself.
+WHEN THE RULES CHANGE, CHANGE THE NAMES of this helper and of
+aegis.networkPolicyMapV2 (V3, and so on): with the same name, the copy of an
+older library could replace them, without the new rule. V1 is in 0.8.0.
 Error messages show the path and key names, never a value.
 A new field of the NetworkPolicy API needs its key added here.
 ----------------------------------------------------------------------
 */}}
-{{- define "aegis.networkPolicyGuards" -}}
+{{- define "aegis.networkPolicyGuardsV2" -}}
 {{- $np := .Values.networkPolicy -}}
 {{- range $dir, $peer := dict "egress" "to" "ingress" "from" -}}
 {{- $rules := index $np $dir -}}
@@ -376,7 +379,7 @@ A new field of the NetworkPolicy API needs its key added here.
 {{- end -}}
 {{- range $i, $rule := $rules -}}
 {{- $at := printf "%s[%d]" $root $i -}}
-{{- include "aegis.networkPolicyMap" (dict "at" $at "node" $rule "keys" (list $peer "ports") "hint" $hint "open" $open) -}}
+{{- include "aegis.networkPolicyMapV2" (dict "at" $at "node" $rule "keys" (list $peer "ports") "hint" $hint "open" $open) -}}
 {{- range $key := list $peer "ports" -}}
 {{- if hasKey $rule $key -}}
 {{- $items := index $rule $key -}}
@@ -386,15 +389,15 @@ A new field of the NetworkPolicy API needs its key added here.
 {{- range $j, $item := $items -}}
 {{- $itemAt := printf "%s.%s[%d]" $at $key $j -}}
 {{- if eq $key "ports" -}}
-{{- include "aegis.networkPolicyMap" (dict "at" $itemAt "node" $item "keys" (list "port" "protocol" "endPort") "required" (list "port") "hint" $hint "open" $open) -}}
+{{- include "aegis.networkPolicyMapV2" (dict "at" $itemAt "node" $item "keys" (list "port" "protocol" "endPort") "required" (list "port") "hint" $hint "open" $open) -}}
 {{- else -}}
-{{- include "aegis.networkPolicyMap" (dict "at" $itemAt "node" $item "keys" (list "ipBlock" "podSelector" "namespaceSelector") "mayBeEmpty" (list "podSelector" "namespaceSelector") "hint" $hint "open" $open) -}}
+{{- include "aegis.networkPolicyMapV2" (dict "at" $itemAt "node" $item "keys" (list "ipBlock" "podSelector" "namespaceSelector") "mayBeEmpty" (list "podSelector" "namespaceSelector") "hint" $hint "open" $open) -}}
 {{- range $part, $value := $item -}}
 {{- $partAt := printf "%s.%s" $itemAt $part -}}
 {{- if eq $part "ipBlock" -}}
-{{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "cidr" "except") "required" (list "cidr") "hint" $hint "open" $open) -}}
+{{- include "aegis.networkPolicyMapV2" (dict "at" $partAt "node" $value "keys" (list "cidr" "except") "required" (list "cidr") "hint" $hint "open" $open) -}}
 {{- else if not (and (kindIs "map" $value) (empty $value)) -}}
-{{- include "aegis.networkPolicyMap" (dict "at" $partAt "node" $value "keys" (list "matchLabels" "matchExpressions") "hint" $hint "open" $open) -}}
+{{- include "aegis.networkPolicyMapV2" (dict "at" $partAt "node" $value "keys" (list "matchLabels" "matchExpressions") "hint" $hint "open" $open) -}}
 {{- if hasKey $value "matchLabels" -}}
 {{- if not (kindIs "map" $value.matchLabels) -}}
 {{- fail (printf "%s.matchLabels must be a map, got %s. %s" $partAt (kindOf $value.matchLabels) $hint) -}}
@@ -411,7 +414,7 @@ A new field of the NetworkPolicy API needs its key added here.
 {{- end -}}
 {{- range $k, $expr := $value.matchExpressions -}}
 {{- $exprAt := printf "%s.matchExpressions[%d]" $partAt $k -}}
-{{- include "aegis.networkPolicyMap" (dict "at" $exprAt "node" $expr "keys" (list "key" "operator" "values") "required" (list "key" "operator") "hint" $hint "open" $open) -}}
+{{- include "aegis.networkPolicyMapV2" (dict "at" $exprAt "node" $expr "keys" (list "key" "operator" "values") "required" (list "key" "operator") "hint" $hint "open" $open) -}}
 {{- if kindIs "slice" $expr.values -}}
 {{- range $v, $text := $expr.values -}}
 {{- if kindIs "invalid" $text -}}
@@ -434,7 +437,7 @@ A new field of the NetworkPolicy API needs its key added here.
 
 {{/*
 ----------------------------------------------------------------------
-aegis.networkPolicyMap — Internal. One map of a NetworkPolicy rule: not
+aegis.networkPolicyMapV2 — Internal. One map of a NetworkPolicy rule: not
 null nor empty, only known keys, each one with a value, and the required
 keys present. An unknown key is shown only when it is a plain name: a
 missing space ("cidr:10.0.0.0/8") makes a key that holds the value.
@@ -444,7 +447,7 @@ Parameters: (dict "at" <path> "node" <value> "keys" <accepted keys>
   empty part>)
 ----------------------------------------------------------------------
 */}}
-{{- define "aegis.networkPolicyMap" -}}
+{{- define "aegis.networkPolicyMapV2" -}}
 {{- $why := "Kubernetes would not apply the rule as written, and could allow all traffic" -}}
 {{- if or (kindIs "invalid" .node) (and (kindIs "map" .node) (empty .node)) -}}
 {{- fail (printf "%s is null or empty: %s. %s %s" .at $why .hint .open) -}}
@@ -479,12 +482,12 @@ Parameters (via .Values.networkPolicy):
   ingress        (list of rules)
   egress         (list of rules)
   allowDNS       (default: true — always allow DNS egress)
-The rules go through aegis.networkPolicyGuards first.
+The rules go through aegis.networkPolicyGuardsV2 first.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis.networkPolicy" -}}
 {{- if .Values.networkPolicy.enabled }}
-{{- include "aegis.networkPolicyGuards" . }}
+{{- include "aegis.networkPolicyGuardsV2" . }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
