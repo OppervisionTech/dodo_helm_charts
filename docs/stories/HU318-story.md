@@ -234,3 +234,4 @@ Nenhum outro arquivo muda.
   - Chart 0.2.0 padrão: só os endereços públicos na porta 80 passam. Pod, nó, porta 9999 e entrada com 0/3.
   - Upgrade com M2, M3, M5 e M7: os quatro recusados. Revisão 1, `resourceVersion` da NetworkPolicy e tráfego iguais aos de antes (SAC5).
   - Com uma faixa a mais na lista, o endereço dela passa de 3/3 para 0/3, e o outro endereço público continua com 3/3.
+- **2026-12-16, Gate 3:** aprovado pelo dev.
