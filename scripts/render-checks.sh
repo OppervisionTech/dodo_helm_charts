@@ -893,6 +893,7 @@ for dir in egress ingress; do
   np_refused "null port entry" "${dir}" '[{"ports":[null]}]' '\[0\]\.ports\[0\] is null or empty'
   np_refused "port entry with only the protocol" "${dir}" '[{"ports":[{"protocol":"TCP"}]}]' '\[0\]\.ports\[0\] has no port'
   np_refused "port entry with a typo" "${dir}" '[{"ports":[{"prot":443}]}]' '\[0\]\.ports\[0\] has the unknown key "prot"'
+  np_refused "empty text as a value" "${dir}" '[{"ports":[{"port":443,"protocol":""}]}]' '\[0\]\.ports\[0\]\.protocol is null or empty'
   np_refused "second port entry null" "${dir}" '[{"ports":[{"port":443},{"port":null}]}]' '\[0\]\.ports\[1\]\.port is null or empty'
 
   # SAC2: a restriction that would be dropped (M8 to M13).
