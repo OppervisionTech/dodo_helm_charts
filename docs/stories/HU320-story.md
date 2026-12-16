@@ -121,6 +121,13 @@ A guarda da HU316 confere se `matchLabels` está vazio, mas não olha os valores
 - **ENTÃO** o Helm recusa, e a revisão, a NetworkPolicy e o tráfego ficam iguais;
 - **E** uma regra com label válido libera só o pod que tem esse label.
 
+**Resultado (2026-12-16, k3s local, tráfego TCP real, 3 tentativas por medida):**
+- Sem política, o tráfego passa (3/3) no começo e no fim do teste. O bloqueio vem da política.
+- Label em branco em `podSelector` e em `namespaceSelector`, `"<<": {}` e label válido junto com um em branco: recusados na instalação nova e no upgrade.
+- Depois de cada recusa no upgrade, a revisão do release e o `resourceVersion` da NetworkPolicy são os mesmos, e o tráfego segue bloqueado (0/3).
+- Label válido: o pod que tem o label passa (3/3), e um terceiro pod, sem ele, não (0/3).
+- Release 0.8.0 já aberto por um label em branco: a entrada estava liberada para qualquer pod (3/3). O 0.9.0 recusa o mesmo arquivo e, com o label corrigido, fecha a entrada (0/3).
+
 ---
 
 ## Security Acceptance Criteria
@@ -187,3 +194,5 @@ Nenhum outro arquivo muda.
   - **B1 (importante):** o comando do README não achava a NetworkPolicy com `nameOverride`. Agora usa o nome do release.
   - **B2 (importante):** cinco mudanças que reabririam o label nulo passavam nos testes, como checar só a primeira regra. Um caso com a regra completa cobre todas.
   - Os demais, menores, foram corrigidos ou viraram risco residual.
+- **2026-12-16, AC6:** passou na versão final, com os nomes novos da guarda.
+- **2026-12-16, mutações na versão final:** 26 de 26 pegas pelos testes, com o controle sem mutação verde. Inclui as cinco do revisor B e a volta aos nomes antigos da guarda.
