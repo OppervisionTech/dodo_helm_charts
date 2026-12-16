@@ -118,8 +118,9 @@ tests:
           errorPattern: '^networkPolicy\.aiCoreSelector must be a map of labels, got string'
 
   # AC5, SAC3
+  # Helm renders networkpolicy.yaml first, so the error comes from there.
   - it: refuses allowPrivateTargets as text
-    template: templates/deployment.yaml
+    template: templates/networkpolicy.yaml
     set:
       runner.allowPrivateTargets: "false"
     asserts:
