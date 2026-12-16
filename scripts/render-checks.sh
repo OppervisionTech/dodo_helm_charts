@@ -41,7 +41,8 @@ trap cleanup EXIT
 render() {
   local chart=$1
   shift
-  out=$(helm template t "charts/${chart}" "$@" 2>&1)
+  case ${chart} in /*) ;; *) chart="charts/${chart}" ;; esac
+  out=$(helm template t "${chart}" "$@" 2>&1)
 }
 
 ok() {
@@ -909,6 +910,13 @@ for dir in egress ingress; do
   for sel in podSelector namespaceSelector; do
     np_refused "matchLabel in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabel\":{\"a\":\"b\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel} has the unknown key \"matchLabel\""
     np_refused "null matchLabels in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabels\":null}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchLabels is null or empty"
+    np_expr() { # np_expr <name> <JSON of the expression> <regex after matchExpressions[0]>
+      np_refused "$1 in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchExpressions\":[$2]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchExpressions\\[0\\]$3"
+    }
+    np_expr "value for values" '{"key":"tier","operator":"Exists","value":["web"]}' ' has the unknown key "value"'
+    np_expr "null value" '{"key":"tier","operator":"NotIn","values":["web",null]}' '\.values\[1\] is null'
+    np_expr "null expression" 'null' ' is null or empty'
+    np_expr "expression without operator" '{"key":"tier"}' ' has no operator'
   done
   np_refused "null podSelector next to a namespaceSelector" "${dir}" "[{\"${peer}\":[{\"podSelector\":null,\"namespaceSelector\":{\"matchLabels\":{\"a\":\"b\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.podSelector is null or empty"
   np_refused "endport for endPort" "${dir}" '[{"ports":[{"port":1000,"endport":1010}]}]' '\[0\]\.ports\[0\] has the unknown key "endport"'
@@ -923,10 +931,30 @@ for dir in egress ingress; do
   expect_fail "networkPolicy.${dir}: the message has no CIDR and no label" aegis-agent \
     "networkPolicy\\.${dir}\\[1\\] is null or empty" '198\.51\.100|marker-label' \
     --set-json "networkPolicy.${dir}=[{\"${peer}\":[{\"ipBlock\":{\"cidr\":\"198.51.100.0/24\"}},{\"podSelector\":{\"matchLabels\":{\"a\":\"marker-label\"}}}]},null]"
-  expect_fail "networkPolicy.${dir}: a long key is cut" aegis-agent \
-    'unknown key "a{32}"' 'a{33}' \
-    --set-json "networkPolicy.${dir}=[{\"$(printf 'a%.0s' $(seq 1 60))\":1}]"
+  # A missing space or a misplaced value turns a CIDR or a label into a key.
+  for key in 'cidr:198.51.100.0/24' 'customer:marker-label' "$(printf 'a%.0s' $(seq 1 60))"; do
+    expect_fail "networkPolicy.${dir}: a key that is not a plain name is not shown (${key:0:12})" aegis-agent \
+      "networkPolicy\\.${dir}\\[0\\] has an unknown key \\(accepted: ${peer}, ports\\)" '198\.51\.100|marker-label|a{33}' \
+      --set-json "networkPolicy.${dir}=[{\"${key}\":1}]"
+  done
 done
+
+# SAC1 in a parent chart: template names are global in Helm, so an older copy
+# of the library, without the guard, can replace aegis.networkPolicy. The
+# agent calls the guard itself.
+mkdir -p "${tmp}/parent/charts" "${tmp}/parent/templates"
+printf 'apiVersion: v2\nname: parent\nversion: 0.0.1\n' >"${tmp}/parent/Chart.yaml"
+cat >"${tmp}/parent/templates/_old.tpl" <<'EOF'
+{{- define "aegis.networkPolicy" -}}
+kind: NetworkPolicy
+egress:
+  {{- toYaml .Values.networkPolicy.egress | nindent 2 }}
+{{- end }}
+EOF
+cp -R charts/aegis-agent "${tmp}/parent/charts/"
+expect_render "parent chart: the older helper is the one in use" "${tmp}/parent" '^egress:$'
+expect_fail "parent chart: a null rule is refused with an older library" "${tmp}/parent" \
+  'networkPolicy\.egress\[0\] is null or empty' '' --set-json 'aegis-agent.networkPolicy.egress=[null]'
 
 # AC6: every chart that uses the library helper, read from the templates.
 np_charts=$(grep -l 'include "aegis\.networkPolicy"' charts/*/templates/*.yaml | cut -d/ -f2 | sort -u)
