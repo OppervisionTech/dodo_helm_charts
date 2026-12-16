@@ -240,3 +240,9 @@ Nenhum outro arquivo muda.
   - **B2 (importante):** quatro mudanças que abririam a política passavam nos testes, e o SAC4 só estava provado para um tipo de mensagem. Casos novos para todas.
   - **B3:** a lista de charts do `render-checks.sh` podia perder um chart em silêncio. Agora é comparada com os charts que têm `networkPolicy` nos values.
   - **B4:** a mensagem dizia "regra mais larga" também quando não era, e não listava as chaves aceitas em `ports: [443]`. Corrigida.
+- **2026-12-16, AC9 no k3s local (v1.37.3, Helm 3.19.0), depois apagado.** Três conexões por caminho; a entrada é de outro namespace até o pod.
+  - Sem política (controle): saída 3/3 nas duas portas de teste (8443 e 9999), entrada 3/3.
+  - Chart 0.8.0 padrão: 0/3 em tudo.
+  - Upgrade com `egress[1]=null`, `egress[2].ports[0].port=8443` e `ingress[0]=null`: os três falham. Revisão 1, `resourceVersion` da NetworkPolicy e tráfego iguais aos de antes (SAC5).
+  - Regra válida para a 8443: 8443 com 3/3, 9999 e entrada com 0/3.
+  - Contraprova, chart 0.7.0 com `egress[1]=null`: o upgrade termina com sucesso e a saída abre, 3/3 nas duas portas.
