@@ -271,9 +271,12 @@ networkPolicy:
           port: 50051
     # TCP 443: the default agent.ingestorEndpoint (gRPC over TLS) and the
     # enrollment endpoint (POST /v1/enroll, /v1/token/refresh). Keep it with
-    # the defaults. To change the rules, override the whole
-    # networkPolicy.egress list in a values file (--set on one item of a
-    # list does not remove it).
+    # the defaults. To change the rules, write the whole networkPolicy.egress
+    # list in a values file: --set on one item replaces the list and leaves
+    # the items before it null. The chart refuses a null or empty rule, an
+    # unknown key and a key without a value, which Kubernetes would read as a
+    # wider rule, up to allowing everything. To allow everything on purpose:
+    #   - to: [{ipBlock: {cidr: 0.0.0.0/0}}]
     - ports:
         - protocol: TCP
           port: 443
