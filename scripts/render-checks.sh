@@ -18,6 +18,8 @@
 #     even with no default in values.yaml, fails here.
 # - The upstream TLS mode of the agent (HU314): nulls and int64/bool from
 #   --set, and the SAC1 matrix of endpoints against Secret combinations.
+# - NetworkPolicy rules (HU316): nulls, --set by position in a list, the keys
+#   that Kubernetes would drop, and every chart that uses the library helper.
 #
 # Usage: scripts/render-checks.sh   (from the repo root, or anywhere)
 set -euo pipefail
@@ -27,7 +29,14 @@ cd "$(dirname "$0")/.."
 fails=0
 out=""
 tmp=$(mktemp -d)
-trap 'rm -rf "${tmp}"' EXIT
+new_locks=()
+# shellcheck disable=SC2317,SC2329 # called by the trap
+cleanup() {
+  rm -rf "${tmp}"
+  # Some charts have no Chart.lock in git; do not leave the one we created.
+  if [ "${#new_locks[@]}" -gt 0 ]; then rm -f "${new_locks[@]}"; fi
+}
+trap cleanup EXIT
 
 render() {
   local chart=$1
@@ -857,6 +866,83 @@ expect_fail "ingestor: uid -0.0 from a file needs runAsNonRoot false" aegis-inge
 expect_fail "ingestor: a capability on uid -0.0 from a file is refused" aegis-ingestor \
   'addCapabilities must be empty when podSecurityContext\.runAsUser is 0' '' \
   -f "${tmp}/uid-neg-zero-caps.yaml"
+
+echo "--- NetworkPolicy rules that would open the policy (HU316)"
+# np_refused <name> <egress or ingress> <JSON of the list> <regex after the path>
+np_refused() {
+  expect_fail "networkPolicy.$2: $1" aegis-agent "networkPolicy\\.$2$4" 'YAML parse error|nil pointer' \
+    --set-json "networkPolicy.$2=$3"
+}
+
+# SAC1: rules that Kubernetes reads as "allow all" (M2 to M7 in the story).
+expect_fail "networkPolicy: egress[1]=null from --set leaves null rules" aegis-agent \
+  'networkPolicy\.egress\[0\] is null or empty' '' --set 'networkPolicy.egress[1]=null'
+expect_fail "networkPolicy: a rule added with --set egress[2] nulls the others" aegis-agent \
+  'networkPolicy\.egress\[0\] is null or empty.*--set' '' --set 'networkPolicy.egress[2].ports[0].port=8443'
+expect_fail "networkPolicy: ingress[0]=null from --set" aegis-agent \
+  'networkPolicy\.ingress\[0\] is null or empty' '' --set 'networkPolicy.ingress[0]=null'
+for dir in egress ingress; do
+  if [ "${dir}" = egress ]; then peer=to other=from; else peer=from other=to; fi
+  np_refused "null rule" "${dir}" '[null]' '\[0\] is null or empty'
+  np_refused "empty rule after a valid one" "${dir}" '[{"ports":[{"port":443}]},{}]' '\[1\] is null or empty'
+  np_refused "rule that is a list" "${dir}" '[[]]' '\[0\] must be a map, got slice'
+  np_refused "rule that is a number" "${dir}" '[443]' '\[0\] must be a map, got float64'
+  np_refused "null ports" "${dir}" '[{"ports":null}]' '\[0\]\.ports is null or empty'
+  np_refused "null peers" "${dir}" "[{\"${peer}\":null}]" "\\[0\\]\\.${peer} is null or empty"
+  np_refused "port in the rule" "${dir}" '[{"port":443}]' '\[0\] has the unknown key "port"'
+  np_refused "null port entry" "${dir}" '[{"ports":[null]}]' '\[0\]\.ports\[0\] is null or empty'
+  np_refused "port entry with only the protocol" "${dir}" '[{"ports":[{"protocol":"TCP"}]}]' '\[0\]\.ports\[0\] has no port'
+  np_refused "port entry with a typo" "${dir}" '[{"ports":[{"prot":443}]}]' '\[0\]\.ports\[0\] has the unknown key "prot"'
+  np_refused "second port entry null" "${dir}" '[{"ports":[{"port":443},{"port":null}]}]' '\[0\]\.ports\[1\]\.port is null or empty'
+
+  # SAC2: a restriction that would be dropped (M8 to M13).
+  P="{\"ipBlock\":{\"cidr\":\"203.0.113.0/24\"}}"
+  np_refused "empty ports with a peer" "${dir}" "[{\"${peer}\":[${P}],\"ports\":[]}]" '\[0\]\.ports is null or empty'
+  np_refused "empty peers with a port" "${dir}" "[{\"${peer}\":[],\"ports\":[{\"port\":443}]}]" "\\[0\\]\\.${peer} is null or empty"
+  np_refused "peer key of the other direction" "${dir}" "[{\"${other}\":[${P}],\"ports\":[{\"port\":443}]}]" "\\[0\\] has the unknown key \"${other}\""
+  np_refused "null peer" "${dir}" "[{\"${peer}\":[null]}]" "\\[0\\]\\.${peer}\\[0\\] is null or empty"
+  np_refused "peer list that is a map" "${dir}" "[{\"${peer}\":${P}}]" "\\[0\\]\\.${peer} must be a list, got map"
+  np_refused "ipBlock without cidr" "${dir}" "[{\"${peer}\":[{\"ipBlock\":{\"except\":[\"10.0.0.0/8\"]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock has no cidr"
+  np_refused "expect for except" "${dir}" "[{\"${peer}\":[{\"ipBlock\":{\"cidr\":\"0.0.0.0/0\",\"expect\":[\"10.0.0.0/8\"]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock has the unknown key \"expect\""
+  np_refused "null except" "${dir}" "[{\"${peer}\":[{\"ipBlock\":{\"cidr\":\"0.0.0.0/0\",\"except\":null}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.ipBlock\\.except is null or empty"
+  for sel in podSelector namespaceSelector; do
+    np_refused "matchLabel in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabel\":{\"a\":\"b\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel} has the unknown key \"matchLabel\""
+    np_refused "null matchLabels in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabels\":null}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchLabels is null or empty"
+  done
+  np_refused "null podSelector next to a namespaceSelector" "${dir}" "[{\"${peer}\":[{\"podSelector\":null,\"namespaceSelector\":{\"matchLabels\":{\"a\":\"b\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.podSelector is null or empty"
+  np_refused "endport for endPort" "${dir}" '[{"ports":[{"port":1000,"endport":1010}]}]' '\[0\]\.ports\[0\] has the unknown key "endport"'
+
+  # AC4: the list itself.
+  np_refused "a list that is text" "${dir}" '"x"' ' must be a list of rules, got string'
+  np_refused "a list that is a map" "${dir}" '{"ports":[{"port":443}]}' ' must be a list of rules, got map'
+  np_refused "a list that is false" "${dir}" 'false' ' must be a list of rules, got bool'
+  expect_render "networkPolicy.${dir}: null is no rule" aegis-agent '^kind: NetworkPolicy$' --set "networkPolicy.${dir}=null"
+
+  # SAC4: a message shows key names (at most 32 characters), never values.
+  expect_fail "networkPolicy.${dir}: the message has no CIDR and no label" aegis-agent \
+    "networkPolicy\\.${dir}\\[1\\] is null or empty" '198\.51\.100|marker-label' \
+    --set-json "networkPolicy.${dir}=[{\"${peer}\":[{\"ipBlock\":{\"cidr\":\"198.51.100.0/24\"}},{\"podSelector\":{\"matchLabels\":{\"a\":\"marker-label\"}}}]},null]"
+  expect_fail "networkPolicy.${dir}: a long key is cut" aegis-agent \
+    'unknown key "a{32}"' 'a{33}' \
+    --set-json "networkPolicy.${dir}=[{\"$(printf 'a%.0s' $(seq 1 60))\":1}]"
+done
+
+# AC6: every chart that uses the library helper, read from the templates.
+np_charts=$(grep -l 'include "aegis\.networkPolicy"' charts/*/templates/*.yaml | cut -d/ -f2 | sort -u)
+if [ "$(wc -l <<<"${np_charts}")" -lt 20 ]; then
+  out=${np_charts}
+  ko "networkPolicy: charts that use the helper" "found fewer than 20"
+fi
+for chart in ${np_charts}; do
+  if [ ! -e "charts/${chart}/Chart.lock" ]; then new_locks+=("charts/${chart}/Chart.lock"); fi
+  helm dependency build --skip-refresh "charts/${chart}" >/dev/null
+  expect_render "${chart}: the default NetworkPolicy renders" "${chart}" '^kind: NetworkPolicy$' --set networkPolicy.enabled=true
+  for dir in egress ingress; do
+    expect_fail "${chart}: a null ${dir} rule is refused" "${chart}" \
+      "networkPolicy\\.${dir}\\[0\\] is null or empty" '' \
+      --set networkPolicy.enabled=true --set "networkPolicy.${dir}[0]=null"
+  done
+done
 
 if [ "${fails}" -gt 0 ]; then
   echo "${fails} render check(s) failed"

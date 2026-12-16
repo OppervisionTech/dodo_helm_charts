@@ -1,0 +1,134 @@
+# HU316: a NetworkPolicy rule that Kubernetes would read as "allow all", or
+# that loses a restriction because a key is unknown or has no value, fails the
+# render. Nulls, --set by position, the message without values and the other
+# charts that use the library helper are in scripts/render-checks.sh.
+suite: aegis-agent NetworkPolicy rules (HU316)
+templates:
+  - templates/networkpolicy.yaml
+tests:
+  # AC2, SAC1: a rule that restricts nothing
+  - it: refuses an empty egress rule
+    set:
+      networkPolicy.egress: [{}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\] is null or empty'
+  - it: refuses an empty ingress rule after a valid one
+    set:
+      networkPolicy.ingress: [{ports: [{port: 9090}]}, {}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.ingress\[1\] is null or empty'
+  - it: refuses an egress rule whose ports list is empty
+    set:
+      networkPolicy.egress: [{ports: []}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\]\.ports is null or empty'
+  - it: refuses an ingress rule whose from list is empty
+    set:
+      networkPolicy.ingress: [{from: [], ports: [{port: 9090}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.ingress\[0\]\.from is null or empty'
+  - it: refuses a rule that is text
+    set:
+      networkPolicy.egress: ["443"]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\] must be a map, got string'
+
+  # AC3, SAC2: a restriction that Kubernetes would drop
+  - it: refuses port directly in the rule
+    set:
+      networkPolicy.egress: [{port: 443}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\] has the unknown key "port" \(accepted: to, ports\)'
+  - it: refuses from in an egress rule
+    set:
+      networkPolicy.egress: [{from: [{podSelector: {}}], ports: [{port: 443}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\] has the unknown key "from"'
+  - it: refuses to in an ingress rule
+    set:
+      networkPolicy.ingress: [{to: [{podSelector: {}}], ports: [{port: 9090}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.ingress\[0\] has the unknown key "to"'
+  - it: refuses a port entry without port
+    set:
+      networkPolicy.egress: [{ports: [{protocol: TCP}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\]\.ports\[0\] has no port'
+  - it: refuses expect for except in an ipBlock
+    set:
+      networkPolicy.egress: [{to: [{ipBlock: {cidr: 0.0.0.0/0, expect: [10.0.0.0/8]}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\]\.to\[0\]\.ipBlock has the unknown key "expect"'
+  - it: refuses matchLabel for matchLabels
+    set:
+      networkPolicy.ingress: [{from: [{podSelector: {matchLabel: {app: x}}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.ingress\[0\]\.from\[0\]\.podSelector has the unknown key "matchLabel"'
+  - it: refuses an unknown key next to a valid peer
+    set:
+      networkPolicy.egress: [{to: [{podSelecter: {matchLabels: {app: x}}, namespaceSelector: {}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\]\.to\[0\] has the unknown key "podSelecter"'
+
+  # AC4
+  - it: refuses ingress as a map
+    set:
+      networkPolicy.ingress: {ports: [{port: 9090}]}
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.ingress must be a list of rules, got map'
+  - it: renders only DNS with an empty egress
+    set:
+      networkPolicy.egress: []
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 1
+      - notExists:
+          path: spec.ingress
+
+  # AC5: what is valid comes out as written
+  - it: keeps every valid form of a rule
+    set:
+      networkPolicy.egress: &validEgress
+        - ports: [{port: 8443}]
+        - to: [{ipBlock: {cidr: 0.0.0.0/0}}]
+        - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8]}}]
+          ports: [{port: 8000, endPort: 8100, protocol: UDP}, {port: https}]
+        - to:
+            - podSelector: {}
+            - namespaceSelector: {}
+            - namespaceSelector: {matchLabels: {team: a}}
+              podSelector: {matchExpressions: [{key: app, operator: Exists}]}
+      networkPolicy.allowDNS: false
+      networkPolicy.ingress: &validIngress
+        - from: [{podSelector: {matchLabels: {app: x}}}]
+          ports: [{port: 9090, protocol: TCP}]
+    asserts:
+      - equal:
+          path: spec.egress
+          value: *validEgress
+      - equal:
+          path: spec.ingress
+          value: *validIngress
+
+  # AC7
+  - it: ignores the rules when the NetworkPolicy is off
+    set:
+      networkPolicy.enabled: false
+      networkPolicy.egress: [{}]
+    asserts:
+      - hasDocuments:
+          count: 0
