@@ -202,6 +202,8 @@ Nenhum outro arquivo muda.
 
 ## Perguntas para o Gate 2
 
+> **Gate 2 aprovado em 2026-12-16 com as quatro recomendações.**
+
 1. **Recusar a lista sem as seis faixas, ou o chart completar sozinho?** Recomendo recusar: o operador vê o engano.
 2. **Exigir as seis faixas também com `allowPrivateTargets: true`?** Recomendo sim. Quem precisa de alvo privado em desenvolvimento desliga a NetworkPolicy de propósito.
 3. **Incluir `networkPolicy.enabled` (M9), que não estava nos seis casos do Gate 1?** Recomendo sim. É a mesma checagem do `allowPrivateTargets`, e sem ela um nulo tira a política inteira.
@@ -214,3 +216,4 @@ Nenhum outro arquivo muda.
 - **HU313:** booleanos só como `true` ou `false` no `aegis-agent`.
 - **HU316:** guarda de NetworkPolicy na `_library`, que não cobre este chart. A Q4 dela separou este card.
 - **2026-12-16, Gate 1:** aprovado pelo dev como Security-Critical, com seis casos. A US foi apresentada como HU317. Esse número já estava em uso numa branch do `dodo_ai_core`, e ela passou a ser HU318.
+- **2026-12-16, Gate 2:** aprovado pelo dev com as recomendações. Q1: recusar a lista incompleta. Q2: exigir as seis faixas sempre. Q3: incluir `networkPolicy.enabled`. Q4: 0.2.0.
