@@ -141,6 +141,87 @@ Parameters: a dict with values (.Values) and path (parent.key, as text).
 
 {{/*
 ----------------------------------------------------------------------
+aegis.booleanGuardsV2 — Fails the render when a boolean of the chart's
+values.yaml is not true or false (HU324).
+The chart templates read their own booleans in `if` (any non-empty text is
+true) and a few print them as they are: a text with a new line added
+origins to the CORS plugin of aegis-kong and lines to the broker config of
+aegis-kafka. A null removes the key: no JWT plugin, no TLS on a route, no
+rate limit, no disk.
+- Each chart calls it on line 1 of its workload template (kongplugins.yaml
+  in aegis-kong), outside any if, with every boolean of its values.yaml,
+  the library ones too. Helm runs every template file and stops at the first
+  fail, so the call guards every template of the chart.
+- The call is in the chart, not in a library helper: in a parent chart, an
+  older copy of this library replaces aegis.labels and the other helpers,
+  but has no aegis.booleanGuardsV2, so the chart still finds this one.
+- Every path must be there and be true or false; every level above it must
+  be a map, or a list of maps where the path says key[]. scripts/render-checks.sh fails when the list of a chart is not
+  the booleans of its values.yaml, and when text or a null in any of them
+  renders.
+- Error messages show the path and the kind, never the value.
+WHEN THE RULES CHANGE, CHANGE THE NAMES of this helper and of
+aegis.booleanAtV2 (V3, and so on).
+Parameters: a dict with values (.Values) and paths (a list of dotted paths).
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis.booleanGuardsV2" -}}
+{{- $values := .values -}}
+{{- range $path := .paths -}}
+{{- include "aegis.booleanAtV2" (dict "node" $values "keys" (splitList "." $path) "where" "" "path" $path) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis.booleanAtV2 — Internal. Fails unless the path is true or false, with
+a map at every level above it. A level written key[] is a list: every item
+must be a map, and the rest of the path is checked in each one
+(cronJobs.jobs[].enabled). See aegis.booleanGuardsV2.
+Parameters: a dict with node (the map to read), keys (the rest of the path,
+as a list), where (the path read so far, as text) and path (the whole path).
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis.booleanAtV2" -}}
+{{- $path := .path -}}
+{{- $fix := printf "For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set %s=<true or false> (Helm 3.14+)." $path -}}
+{{- if contains "[]" $path -}}
+{{- $fix = "For an existing release, keep its values and fix the list in a values file: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values -f <file> (Helm 3.14+)." -}}
+{{- end -}}
+{{- $seg := first .keys -}}
+{{- $rest := rest .keys -}}
+{{- $key := trimSuffix "[]" $seg -}}
+{{- $here := ternary $key (printf "%s.%s" .where $key) (eq .where "") -}}
+{{- $value := index .node $key -}}
+{{- if or (not (hasKey .node $key)) (kindIs "invalid" $value) -}}
+{{- if $rest -}}
+{{- fail (printf "%s is missing or null. It holds %s (true or false). %s" $here $path $fix) -}}
+{{- end -}}
+{{- fail (printf "%s is missing or null: set it to true or false. A blank value or a null removes it, and the chart would render as if it were off. %s" $here $fix) -}}
+{{- end -}}
+{{- if hasSuffix "[]" $seg -}}
+{{- if not (kindIs "slice" $value) -}}
+{{- fail (printf "%s must be a list, got %s. Its items hold %s (true or false). %s" $here (kindOf $value) $path $fix) -}}
+{{- end -}}
+{{- range $i, $item := $value -}}
+{{- $at := printf "%s[%d]" $here $i -}}
+{{- if not (kindIs "map" $item) -}}
+{{- fail (printf "%s must be a map, got %s. It holds %s (true or false). %s" $at (kindOf $item) $path $fix) -}}
+{{- end -}}
+{{- include "aegis.booleanAtV2" (dict "node" $item "keys" $rest "where" $at "path" $path) -}}
+{{- end -}}
+{{- else if $rest -}}
+{{- if not (kindIs "map" $value) -}}
+{{- fail (printf "%s must be a map, got %s. It holds %s (true or false). %s" $here (kindOf $value) $path $fix) -}}
+{{- end -}}
+{{- include "aegis.booleanAtV2" (dict "node" $value "keys" $rest "where" $here "path" $path) -}}
+{{- else if not (kindIs "bool" $value) -}}
+{{- fail (printf "%s must be a boolean (true or false), got %s. The chart templates take any non-empty text as true, and some of them write the value into the manifest as it is. Use --set (not --set-string) or an unquoted true or false in the values file. %s" $here (kindOf $value) $fix) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
 aegis.selectorLabels — Subset of labels used in selectors.
 Must be immutable after creation (no version).
 ----------------------------------------------------------------------
@@ -347,7 +428,7 @@ must be explicit in the values, and the old defaults that
 {{- if kindIs "bool" $raw -}}
 {{- $out = toString $raw -}}
 {{- else if not (kindIs "invalid" $raw) -}}
-{{- fail (printf "podSecurityContext.runAsNonRoot must be true or false, got %v (%s)" $raw (kindOf $raw)) -}}
+{{- fail (printf "podSecurityContext.runAsNonRoot must be true or false, or left out (it means true), got %s. Use --set (not --set-string) or an unquoted true or false in the values file." (kindOf $raw)) -}}
 {{- end -}}
 {{- end -}}
 {{- if and (eq $out "true") (eq (include "aegis.securityId" (dict "psc" $psc "key" "runAsUser")) "0") -}}

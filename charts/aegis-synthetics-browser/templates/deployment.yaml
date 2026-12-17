@@ -1,4 +1,12 @@
 {{- include "aegis-synthetics-browser.guards" . }}
+{{- /* HU324: every boolean of values.yaml, kept equal to them by scripts/render-checks.sh. */ -}}
+{{- include "aegis.booleanGuardsV2" (dict "values" .Values "paths" (list
+  "containerSecurityContext.readOnlyRootFilesystem"
+  "metrics.enabled"
+  "networkPolicy.enabled"
+  "runner.allowPrivateTargets"
+  "serviceAccount.create"
+)) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

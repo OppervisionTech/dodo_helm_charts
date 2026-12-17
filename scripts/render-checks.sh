@@ -1418,8 +1418,9 @@ echo "--- charts: every boolean of values.yaml is true or false (HU324)"
 # The booleans of a values.yaml, read by Helm itself, so the list is the one
 # the templates see (YAML 1.1: yes and on are booleans for Helm, text for
 # yq 4). The file becomes the values of a probe chart, which prints one
-# comment line per boolean. A boolean inside a list, or under a key with a
-# dot, has no path that --set or the guard can reach: refused.
+# comment line per boolean. In a list of maps, the path says key[] and stands
+# for every item (cronJobs.jobs[].enabled). A boolean that is itself a list
+# item, or under a key with a dot, has no path for the guard: refused.
 mkdir -p "${tmp}/probe/templates"
 printf 'apiVersion: v2\nname: probe\nversion: 0.0.1\n' >"${tmp}/probe/Chart.yaml"
 cat >"${tmp}/probe/templates/list.yaml" <<'EOF'
@@ -1435,7 +1436,13 @@ cat >"${tmp}/probe/templates/list.yaml" <<'EOF'
 {{- else if kindIs "map" $v -}}
 {{- include "probe.walk" (dict "node" $v "prefix" $path "dotted" $dot) -}}
 {{- else if kindIs "slice" $v -}}
-{{- if regexMatch "[\\[,:](true|false)[\\],}]" (toJson $v) }}{{ fail (printf "%s: boolean inside a list: no path for the guard" $path) }}{{ end -}}
+{{- range $item := $v -}}
+{{- if kindIs "map" $item -}}
+{{- include "probe.walk" (dict "node" $item "prefix" (printf "%s[]" $path) "dotted" $dot) -}}
+{{- else if regexMatch "^(true|false)$|[\\[,:](true|false)[\\],}]" (toJson $item) -}}
+{{- fail (printf "%s: boolean as a list item: no path for the guard" $path) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1449,7 +1456,7 @@ probe_bools() {
     printf '%s\n' "${listed}"
     return 1
   }
-  sed -n 's/^# bool: //p' <<<"${listed}" | LC_ALL=C sort
+  sed -n 's/^# bool: //p' <<<"${listed}" | LC_ALL=C sort -u
 }
 
 # probe_lists <name> <values text> <the paths it must list> / probe_rejects <name> <values text> <regex>
@@ -1487,9 +1494,15 @@ probe_lists "probe: yes, no, on and off are booleans for Helm" \
 probe_lists "probe: quoted, empty, null and text values are not booleans" \
   $'a:\n  t: "true"\n  e:\n  n: null\n  s: x\n  l: ["true"]\n  m: {}\nb: false\n' \
   'b'
-probe_rejects "probe: a boolean inside a list" \
-  $'a:\n  items:\n    - name: x\n      en: true\n' \
-  'a\.items: boolean inside a list'
+probe_lists "probe: a boolean in the maps of a list is listed once" \
+  $'a:\n  items:\n    - name: x\n      en: true\n    - en: false\n' \
+  'a.items[].en'
+probe_rejects "probe: a boolean as a list item" \
+  $'a:\n  flags:\n    - x\n    - true\n' \
+  'a\.flags: boolean as a list item'
+probe_rejects "probe: a boolean in a list inside a list" \
+  $'a:\n  m:\n    - [x, false]\n' \
+  'a\.m: boolean as a list item'
 probe_rejects "probe: a boolean under a key with a dot" \
   $'a:\n  "x.y":\n    en: true\n' \
   'a\.x\.y\.en: key with a dot'
@@ -1532,10 +1545,13 @@ guard_list_matches() {
 
 # refuses <chart> <path>: text and null in the path stop the render with the
 # guard message, and the text is not in it. The null case proves the call is
-# outside any if. The aegis-synthetics-browser guard (HU318) has its own words.
+# outside any if. In a path with key[], --set goes to the first item (and
+# replaces the list). The aegis-synthetics-browser guard (HU318) has its own words.
 refuses() {
-  local chart=$1 path=$2 re
+  local chart=$1 path=${2//\[\]/[0]} re
   re=${path//./\\.}
+  re=${re//\[/\\[}
+  re=${re//\]/\\]}
   if render "${chart}" --set-string "${path}=marker-bool-324"; then
     out="text: render passed"
     return 1
@@ -1549,7 +1565,7 @@ refuses() {
     out="null: render passed"
     return 1
   fi
-  if ! grep -Eq "${re} is missing or null: set it to true or false" <<<"${out}"; then
+  if ! grep -Eq "${re} (is missing or null: set it to true or false|must be true or false, got null\\. )" <<<"${out}"; then
     out="null: ${out}"
     return 1
   fi
@@ -1667,6 +1683,24 @@ expect_fail "query-api: ingress.enabled left blank is refused" aegis-query-api \
 expect_fail "kong: the message for a null explains the upgrade that keeps the release values" aegis-kong \
   'helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set plugins\.jwtAuth\.enabled=<true or false>' '' \
   --set plugins.jwtAuth.enabled=null
+
+# A boolean in the maps of a list (cronJobs.jobs[].enabled): every item.
+printf 'cronJobs:\n  jobs:\n    - name: a\n      enabled: true\n    - name: b\n' >"${tmp}/job-missing.yaml"
+expect_fail "portal-bff: a job without enabled is refused by its position" aegis-portal-bff \
+  'cronJobs\.jobs\[1\]\.enabled is missing or null: set it to true or false\. .* -f <file>' '' \
+  -f "${tmp}/job-missing.yaml"
+printf 'cronJobs:\n  jobs:\n    - name: a\n      enabled: true\n    - name: b\n      enabled: "false"\n' >"${tmp}/job-text.yaml"
+expect_fail "portal-bff: a job with enabled as text in a file is refused" aegis-portal-bff \
+  'cronJobs\.jobs\[1\]\.enabled must be a boolean \(true or false\), got string\. ' '' \
+  -f "${tmp}/job-text.yaml"
+expect_fail "portal-bff: a job that is not a map is refused" aegis-portal-bff \
+  'cronJobs\.jobs\[0\] must be a map, got string\. It holds cronJobs\.jobs\[\]\.enabled' 'marker-bool-324' \
+  --set-json 'cronJobs.jobs=["marker-bool-324"]'
+expect_fail "portal-bff: jobs that is not a list is refused" aegis-portal-bff \
+  'cronJobs\.jobs must be a list, got map\. Its items hold cronJobs\.jobs\[\]\.enabled' 'marker-bool-324' \
+  --set-json 'cronJobs.jobs={"k":"marker-bool-324"}'
+expect_render "portal-bff: an empty list of jobs renders" aegis-portal-bff \
+  '^kind: Deployment$' --set-json 'cronJobs.jobs=[]'
 
 # AC4: true and false are accepted, and do what they say.
 expect_render_without "kong: jwtAuth.enabled=false renders without the JWT plugin" aegis-kong \
