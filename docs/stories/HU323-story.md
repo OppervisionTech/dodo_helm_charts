@@ -197,3 +197,4 @@ Nenhum outro arquivo muda.
   - **B6:** a mensagem de nulo não descrevia o `readOnlyRootFilesystem`, e a de mapa não trazia o comando de correção. Corrigidas.
   - Os demais, menores, foram corrigidos ou registrados.
 - **2026-12-17, AC6:** passou. Corrigiu a story: a API recusa o `privileged: true` injetado, mas aceita tirar o seccomp e o AppArmor.
+- **2026-12-17, mutações na versão final:** 17 de 17 pegas pelos testes, com o controle sem mutação verde. As chamadas da guarda no `aegis.containerSecurityContext` e no `aegis.networkPolicy` só são pegas pelo teste do chart pai com `aegis.labels` antigo, como esperado.
