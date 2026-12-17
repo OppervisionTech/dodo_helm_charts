@@ -1,9 +1,7 @@
 # Reference RBAC manifest for dodo_ai_core remediation credentials
 # ===================================================================
 #
-# NOT part of this chart's rendered output — deliberately NOT under
-# templates/, since `helm install`/`upgrade` on this chart deploys
-# dodo_ai_core itself into OUR infra, not the customer's cluster. This
+# NOT a Helm template: nothing in this repo renders or installs it. This
 # file is documentation the customer downloads and applies to THEIR OWN
 # cluster with their own kubectl access, then pastes the resulting
 # kubeconfig into the portal's Settings > Integrations > Remediação
@@ -24,7 +22,7 @@
 # cluster-admin as a shortcut.
 #
 # Usage:
-#   1. kubectl apply -f remediation-rbac-template.yaml
+#   1. kubectl apply -f rbac-reference.yaml
 #   2. kubectl create token dodo-remediation -n dodo-remediation --duration=87600h
 #      (or, for a long-lived token compatible with older clusters, create a
 #      Secret of type kubernetes.io/service-account-token bound to this SA)
