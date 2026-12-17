@@ -1289,6 +1289,21 @@ expect_fail "parent chart: a null networkPolicy.enabled is refused with an older
 expect_fail "parent chart: a null serviceAccount.create is refused with an older aegis.labels" "${tmp}/parent-labels" \
   'serviceAccount\.create is missing or null: set it to true or false' '' \
   --set aegis-agent.serviceAccount.create=null
+# The same parent around the probe: the agent's own guard would refuse these
+# first and hide the library's own calls (HU325). The library helpers that
+# read these booleans call aegis.booleanV1 themselves.
+mkdir -p "${tmp}/parent-probe/charts"
+cp -R "${tmp}/parent-labels/templates" "${tmp}/parent-probe/"
+printf 'apiVersion: v2\nname: parent-probe\nversion: 0.0.1\n' >"${tmp}/parent-probe/Chart.yaml"
+cp -R "${PROBE}" "${tmp}/parent-probe/charts/"
+expect_render "parent chart (probe): the older aegis.labels is the one in use" "${tmp}/parent-probe" \
+  'app\.kubernetes\.io/name: old-library'
+expect_fail "parent chart (probe): readOnlyRootFilesystem as text is refused with an older aegis.labels" "${tmp}/parent-probe" \
+  'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got string\. ' '' \
+  --set-string library-probe.containerSecurityContext.readOnlyRootFilesystem=false
+expect_fail "parent chart (probe): allowDNS as text is refused with an older aegis.labels" "${tmp}/parent-probe" \
+  'networkPolicy\.allowDNS must be a boolean \(true or false\), got string\. ' '' \
+  --set-string library-probe.networkPolicy.allowDNS=false
 
 # AC4: true and false are accepted.
 for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
