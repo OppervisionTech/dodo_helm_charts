@@ -90,9 +90,10 @@ NetworkPolicy, a writable root filesystem, the default ServiceAccount.
   networkPolicy.allowDNS is checked in aegis.networkPolicy, the only helper
   that reads it.
 - A boolean that a library helper reads goes in this list or in a "path"
-  given to aegis.booleanV1. scripts/render-checks.sh fails when a condition
-  of a library define reads a .Values path that is in neither, nor in its
-  list of values that are not booleans.
+  given to aegis.booleanV1. scripts/render-checks.sh fails when a template of
+  the library reads a .Values path that is in neither, nor in its list of
+  values that are not booleans, and when it reads .Values whole (index, dig,
+  a variable) outside the call to aegis.booleanV1.
 - Error messages show the path and the kind, never the value.
 Template names are global: in a parent chart, an older copy of this library
 can replace a helper of the same name. WHEN THE RULES CHANGE, CHANGE THE
@@ -125,11 +126,11 @@ Parameters: a dict with values (.Values) and path (parent.key, as text).
 {{- $parent := index .values $parentName -}}
 {{- if not (kindIs "invalid" $parent) -}}
 {{- if not (kindIs "map" $parent) -}}
-{{- fail (printf "%s must be a map, got %s. It holds %s (true or false)." $parentName (kindOf $parent) .path) -}}
+{{- fail (printf "%s must be a map, got %s. It holds %s (true or false). %s" $parentName (kindOf $parent) .path $fix) -}}
 {{- end -}}
 {{- $value := index $parent $key -}}
 {{- if or (not (hasKey $parent $key)) (kindIs "invalid" $value) -}}
-{{- fail (printf "%s is missing or null: set it to true or false. A blank value or a null removes it, and the chart would skip what it turns on. %s" .path $fix) -}}
+{{- fail (printf "%s is missing or null: set it to true or false. A blank value or a null removes it: the chart would render as if it were off, and readOnlyRootFilesystem would leave the root filesystem writable. %s" .path $fix) -}}
 {{- end -}}
 {{- if not (kindIs "bool" $value) -}}
 {{- fail (printf "%s must be a boolean (true or false), got %s. The chart templates take any non-empty text as true, and the library writes some of these values into the manifest as they are. Use --set (not --set-string) or an unquoted true or false in the values file. %s" .path (kindOf $value) $fix) -}}

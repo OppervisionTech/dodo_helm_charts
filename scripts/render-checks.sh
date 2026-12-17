@@ -1146,7 +1146,9 @@ for path in runner.allowPrivateTargets networkPolicy.enabled; do
   bad="${re} must be true or false, got"
   null="${re} must be true or false, got null"
   if [ "${path}" = networkPolicy.enabled ]; then
-    # The library guard (HU323) runs first, in aegis.labels, with its message.
+    # The library guard (HU323) runs first, in aegis.labels, with its message:
+    # helm template and helm install render serviceaccount.yaml before the
+    # templates that call this chart's own guard. Its unit tests still reach it.
     bad="${re} must be a boolean \\(true or false\\), got"
     null="${re} is missing or null: set it to true or false"
   fi
@@ -1186,20 +1188,35 @@ lib_guard_paths() {
     r { s = $0; while (match(s, /"[^"]+"/)) { print substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH) } }
     r && /-}}/ { r = 0; f = 0 }
     { s = $0; while (match(s, /"path" "[^"]+"/)) { print substr(s, RSTART + 8, RLENGTH - 9); s = substr(s, RSTART + RLENGTH) } }
-  ' "$1" | sort -u
+  ' "$(dirname "$1")"/*.tpl | sort -u
 }
-# lib_cond_paths HELPERS: every .Values path read in a condition of any
-# define of the library (all of them are roots).
-lib_cond_paths() {
-  awk -v lib=/nonexistent/ -f "${tmp}/cond-paths.awk" "$1" | sort -u
+# lib_read_paths HELPERS: every .Values path read anywhere in the templates of
+# the library (every .tpl next to HELPERS), outside comments: in a condition,
+# through a variable, over two lines or written as it is. A boolean written
+# into the manifest as it is, like readOnlyRootFilesystem, is the worst kind.
+lib_strip_comments() {
+  perl -0777 -pe 's/\{\{-?\s*\/\*.*?\*\/\s*-?\}\}//gs' "$(dirname "$1")"/*.tpl
 }
-# Values that the library reads in a condition but that are not booleans.
+lib_read_paths() {
+  lib_strip_comments "$1" | grep -oE '\.Values(\.[A-Za-z0-9_]+)+' | sed 's/^\.Values\.//' | sort -u || true
+}
+# lib_whole_values HELPERS: prints ".Values" when .Values is read whole (index,
+# dig, a variable), which this check cannot follow. The one form allowed hands
+# it to aegis.booleanV1: (dict "values" .Values "path" ...).
+lib_whole_values() {
+  if lib_strip_comments "$1" | sed -E 's/"values" \$?\.Values "path"//g' | grep -qE '\.Values([^.A-Za-z0-9_]|$)'; then
+    echo ".Values"
+  fi
+}
+# Values that the library reads but that are not booleans: text, numbers,
+# lists and maps. A map here (podSecurityContext) has its own checks.
 LIB_NON_BOOLEANS='
 nameOverride
 fullnameOverride
 component
 gitSha
 extraAnnotations
+image.repository
 image.tag
 image.pullPolicy
 resources.requests.cpu
@@ -1223,20 +1240,22 @@ serviceAccount.name
 serviceAccount.annotations
 podSecurityContext
 containerSecurityContext.addCapabilities
+networkPolicy
 networkPolicy.ingress
 networkPolicy.egress
 metrics.port
 metrics.path
 '
-# lib_unguarded HELPERS: the paths read in a condition that are neither in
-# the guard nor in LIB_NON_BOOLEANS.
+# lib_unguarded HELPERS: the paths read that are neither in the guard nor in
+# LIB_NON_BOOLEANS, and .Values when it is read whole.
 lib_unguarded() {
-  local guard read
+  local guard read path
   guard=$(lib_guard_paths "$1")
-  read=$(lib_cond_paths "$1")
+  read=$(lib_read_paths "$1")
   for path in ${read}; do
     in_list "${path}" "${guard}" || in_list "${path}" "${LIB_NON_BOOLEANS}" || echo "${path}"
   done
+  lib_whole_values "$1"
 }
 
 # AC5: fixtures, a copy of the library with a new value read in one of the
@@ -1261,17 +1280,21 @@ lib_expect "read with index on the whole .Values" "$(lib_fixture index _helpers.
 lib_expect "named only in a comment" "$(lib_fixture comment _helpers.tpl '{{/* .Values.nt.enabled and .Values */}}')" ""
 out=$(lib_unguarded "${lib_helpers}")
 if [ -z "${out}" ]; then
-  ok "library: every boolean read in a condition is in the guard"
+  ok "library: every value that the library reads is in the guard or in LIB_NON_BOOLEANS"
 else
-  ko "library: every boolean read in a condition is in the guard" "add it to aegis.booleanGuardsV1, or to LIB_NON_BOOLEANS here if it is not a boolean"
+  ko "library: every value that the library reads is in the guard or in LIB_NON_BOOLEANS" "add it to aegis.booleanGuardsV1, or to LIB_NON_BOOLEANS here if it is not a boolean; read .Values by path, never whole"
 fi
 lib_guard=$(lib_guard_paths "${lib_helpers}")
+lib_read=$(lib_read_paths "${lib_helpers}")
 for path in ${LIB_NON_BOOLEANS}; do
   if in_list "${path}" "${lib_guard}"; then
     ko "library: ${path} is in LIB_NON_BOOLEANS but the guard checks it" "keep it only in the guard"
   fi
+  if ! in_list "${path}" "${lib_read}"; then
+    ko "library: ${path} is in LIB_NON_BOOLEANS but the library does not read it" "remove it from LIB_NON_BOOLEANS"
+  fi
 done
-# The library writes this one as it is, not in a condition: the list above cannot find it.
+# The guard list itself: a value moved to LIB_NON_BOOLEANS by mistake would pass the check above.
 want=$'containerSecurityContext.readOnlyRootFilesystem\nmetrics.enabled\nnetworkPolicy.allowDNS\nnetworkPolicy.enabled\nserviceAccount.create'
 out=${lib_guard}
 if [ "${out}" = "${want}" ]; then
@@ -1344,8 +1367,9 @@ expect_fail "ingestor: the message for a parent does not show the value" aegis-i
   'metrics must be a map, got string\. ' 'marker-bool-323' --set-string metrics=marker-bool-323
 
 # D2: in a parent chart, an older copy of the library can replace
-# aegis.labels, without the guard. The helpers that write the security
-# fields call the guard themselves. Go ignores a define with an empty body.
+# aegis.labels, without the guard. aegis.containerSecurityContext and
+# aegis.networkPolicy call the guard themselves, for text; nulls are below.
+# Go ignores a define with an empty body.
 mkdir -p "${tmp}/parent-labels/charts" "${tmp}/parent-labels/templates"
 printf 'apiVersion: v2\nname: parent-labels\nversion: 0.0.1\n' >"${tmp}/parent-labels/Chart.yaml"
 cat >"${tmp}/parent-labels/templates/_old.tpl" <<'EOF'
@@ -1365,9 +1389,15 @@ expect_fail "parent chart: allowDNS as text is refused with an older aegis.label
 expect_fail "parent chart: networkPolicy.enabled as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
   'networkPolicy\.enabled must be a boolean' '' \
   --set-string aegis-ingestor.networkPolicy.enabled=false
-# Residual risk: metrics.enabled is checked only in aegis.labels.
+# Residual risks, written in the story: with an older aegis.labels, text in
+# metrics.enabled and a null in networkPolicy.enabled or serviceAccount.create
+# pass, because the chart templates skip the resource before any helper runs.
 expect_render "parent chart: metrics.enabled is checked only in aegis.labels" "${tmp}/parent-labels" \
   '^kind: Deployment$' --set-string aegis-ingestor.metrics.enabled=false
+expect_render_without "parent chart: a null networkPolicy.enabled passes with an older aegis.labels" "${tmp}/parent-labels" \
+  '^kind: Deployment$' '^kind: NetworkPolicy$' --set aegis-ingestor.networkPolicy.enabled=null
+expect_render_without "parent chart: a null serviceAccount.create passes with an older aegis.labels" "${tmp}/parent-labels" \
+  '^kind: Deployment$' '^kind: ServiceAccount$' --set aegis-ingestor.serviceAccount.create=null
 
 # AC4: true and false are accepted.
 for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
