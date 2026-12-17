@@ -156,9 +156,10 @@ rate limit, no disk.
   older copy of this library replaces aegis.labels and the other helpers,
   but has no aegis.booleanGuardsV2, so the chart still finds this one.
 - Every path must be there and be true or false; every level above it must
-  be a map, or a list of maps where the path says key[]. scripts/render-checks.sh fails when the list of a chart is not
-  the booleans of its values.yaml, and when text or a null in any of them
-  renders.
+  be a map, or a list of maps where the path says key[].
+- scripts/render-checks.sh fails when the list of a chart is not the
+  booleans of its values.yaml, and when text or a null in any of them renders
+  in a parent chart with an older library around the chart.
 - Error messages show the path and the kind, never the value.
 WHEN THE RULES CHANGE, CHANGE THE NAMES of this helper and of
 aegis.booleanAtV2 (V3, and so on).
@@ -184,9 +185,9 @@ as a list), where (the path read so far, as text) and path (the whole path).
 */}}
 {{- define "aegis.booleanAtV2" -}}
 {{- $path := .path -}}
-{{- $fix := printf "For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set %s=<true or false> (Helm 3.14+)." $path -}}
+{{- $fix := printf "For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set %s=<true or false> (Helm 3.14+; in a parent chart, the subchart name or alias goes in front of the path)." $path -}}
 {{- if contains "[]" $path -}}
-{{- $fix = "For an existing release, keep its values and fix the list in a values file: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values -f <file> (Helm 3.14+)." -}}
+{{- $fix = "For an existing release, keep its values and fix the list in a values file: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values -f <file> (Helm 3.14+; in a parent chart, the subchart name or alias goes in front of the path)." -}}
 {{- end -}}
 {{- $seg := first .keys -}}
 {{- $rest := rest .keys -}}
@@ -399,7 +400,7 @@ Parameters: (dict "psc" <podSecurityContext map> "key" "<id name>")
 {{- if not (kindIs "invalid" $raw) -}}
 {{- $isNumber := or (kindIs "int" $raw) (kindIs "int64" $raw) (kindIs "float64" $raw) -}}
 {{- if or (not $isNumber) (lt (float64 $raw) 0.0) (gt (float64 $raw) 2147483647.0) (ne (float64 $raw) (floor $raw)) -}}
-{{- fail (printf "podSecurityContext.%s must be a non-negative integer up to 2147483647, got %v (%s)" .key $raw (kindOf $raw)) -}}
+{{- fail (printf "podSecurityContext.%s must be a non-negative integer up to 2147483647, got %s." .key (kindOf $raw)) -}}
 {{- end -}}
 {{- $out = int64 $raw | toString -}}
 {{- end -}}
