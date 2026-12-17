@@ -1239,15 +1239,26 @@ lib_unguarded() {
   done
 }
 
-# AC5: a fixture, a copy of the library with a new boolean read in a new define.
-cp "${lib_helpers}" "${tmp}/lib-new.tpl"
-printf '%s\n' '{{- define "aegis.newThing" -}}' '{{- if .Values.newThing.enabled }}x{{ end }}' '{{- end }}' >>"${tmp}/lib-new.tpl"
-out=$(lib_unguarded "${tmp}/lib-new.tpl")
-if [ "${out}" = "newThing.enabled" ]; then
-  ok "library: a new boolean read in a condition, without a guard, is found"
-else
-  ko "library: a new boolean read in a condition, without a guard, is found" "listed something else"
-fi
+# AC5: fixtures, a copy of the library with a new value read in one of the
+# ways a template can read it. Each must be found.
+# lib_fixture <name> <file name> <template text>: prints what lib_unguarded finds.
+lib_fixture() {
+  rm -rf "${tmp}/lib-$1"
+  cp -R "$(dirname "${lib_helpers}")" "${tmp}/lib-$1"
+  printf '%s\n' "$3" >>"${tmp}/lib-$1/$2"
+  lib_unguarded "${tmp}/lib-$1/_helpers.tpl"
+}
+lib_expect() {
+  if [ "$2" = "$3" ]; then ok "library: a new value $1 is found"; else ko "library: a new value $1 is found" "listed something else"; fi
+}
+lib_expect "read in a condition" "$(lib_fixture cond _helpers.tpl '{{- define "aegis.n" -}}{{- if .Values.nt.enabled }}x{{ end }}{{- end }}')" nt.enabled
+# shellcheck disable=SC2016 # the $ of the template variable is literal
+lib_expect "read through a variable" "$(lib_fixture var _helpers.tpl '{{- define "aegis.n" -}}{{- $e := .Values.nt.enabled }}{{ if $e }}x{{ end }}{{- end }}')" nt.enabled
+lib_expect "read in an action of two lines" "$(lib_fixture lines _helpers.tpl $'{{- define "aegis.n" -}}{{- if and\n  .Values.nt.enabled }}x{{ end }}{{- end }}')" nt.enabled
+lib_expect "written into the manifest as it is" "$(lib_fixture print _helpers.tpl '{{- define "aegis.n" -}}flag: {{ .Values.nt.enabled }}{{- end }}')" nt.enabled
+lib_expect "read in another file of the library" "$(lib_fixture file _other.tpl '{{- define "aegis.n" -}}{{- if .Values.nt.enabled }}x{{ end }}{{- end }}')" nt.enabled
+lib_expect "read with index on the whole .Values" "$(lib_fixture index _helpers.tpl '{{- define "aegis.n" -}}{{- if index .Values "nt" "enabled" }}x{{ end }}{{- end }}')" ".Values"
+lib_expect "named only in a comment" "$(lib_fixture comment _helpers.tpl '{{/* .Values.nt.enabled and .Values */}}')" ""
 out=$(lib_unguarded "${lib_helpers}")
 if [ -z "${out}" ]; then
   ok "library: every boolean read in a condition is in the guard"
