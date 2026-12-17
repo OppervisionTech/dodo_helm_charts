@@ -53,9 +53,12 @@ aegis.labels — Standard Kubernetes recommended labels.
   app.kubernetes.io/component
   app.kubernetes.io/managed-by
   helm.sh/chart
+Runs aegis.booleanGuardsV1 first: every resource of every chart calls this
+helper, also when a template skips its resource on a boolean.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis.labels" -}}
+{{- include "aegis.booleanGuardsV1" . -}}
 helm.sh/chart: {{ include "aegis.chart" . }}
 app.kubernetes.io/name: {{ include "aegis.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -67,6 +70,72 @@ app.kubernetes.io/component: {{ .Values.component }}
 {{- end }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/part-of: aegisops
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis.booleanGuardsV1 — Fails the render when a boolean that the library
+reads is not true or false (HU323).
+A template `if` takes any non-empty text as true, so "false" given as text
+(--set-string, quotes in a values file) kept the DNS rule open to every
+destination, and readOnlyRootFilesystem is written into the securityContext
+as it is: a text with a new line added fields, privileged: true among them.
+A null, or a blank value in a values file, removes the key: no
+NetworkPolicy, a writable root filesystem, the default ServiceAccount.
+- Called by aegis.labels, so it runs for every resource of every chart, also
+  when a template skips its resource on one of these booleans
+  (networkpolicy.yaml and serviceaccount.yaml do).
+- A boolean is checked only when its parent map is in the values: a chart
+  that does not use the helper has no such map (aegis-kong).
+  networkPolicy.allowDNS is checked in aegis.networkPolicy, the only helper
+  that reads it.
+- A boolean that a library helper reads goes in this list or in a "path"
+  given to aegis.booleanV1. scripts/render-checks.sh fails when a condition
+  of a library define reads a .Values path that is in neither, nor in its
+  list of values that are not booleans.
+- Error messages show the path and the kind, never the value.
+Template names are global: in a parent chart, an older copy of this library
+can replace a helper of the same name. WHEN THE RULES CHANGE, CHANGE THE
+NAMES of this helper and of aegis.booleanV1 (V2, and so on).
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis.booleanGuardsV1" -}}
+{{- range $path := list
+      "containerSecurityContext.readOnlyRootFilesystem"
+      "networkPolicy.enabled"
+      "serviceAccount.create"
+      "metrics.enabled" -}}
+{{- include "aegis.booleanV1" (dict "values" $.Values "path" $path) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis.booleanV1 — Internal. Fails unless .path (parent.key) is true or
+false, when the parent map is in .values. See aegis.booleanGuardsV1.
+Parameters: a dict with values (.Values) and path (parent.key, as text).
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis.booleanV1" -}}
+{{- $keys := splitList "." .path -}}
+{{- $parentName := first $keys -}}
+{{- $key := last $keys -}}
+{{- $fix := printf "For an existing release, keep its values and set it: helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set %s=<true or false> (Helm 3.14+)." .path -}}
+{{- if hasKey .values $parentName -}}
+{{- $parent := index .values $parentName -}}
+{{- if not (kindIs "invalid" $parent) -}}
+{{- if not (kindIs "map" $parent) -}}
+{{- fail (printf "%s must be a map, got %s. It holds %s (true or false)." $parentName (kindOf $parent) .path) -}}
+{{- end -}}
+{{- $value := index $parent $key -}}
+{{- if or (not (hasKey $parent $key)) (kindIs "invalid" $value) -}}
+{{- fail (printf "%s is missing or null: set it to true or false. A blank value or a null removes it, and the chart would skip what it turns on. %s" .path $fix) -}}
+{{- end -}}
+{{- if not (kindIs "bool" $value) -}}
+{{- fail (printf "%s must be a boolean (true or false), got %s. The chart templates take any non-empty text as true, and the library writes some of these values into the manifest as they are. Use --set (not --set-string) or an unquoted true or false in the values file. %s" .path (kindOf $value) $fix) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -320,6 +389,7 @@ node, for example SYS_PTRACE reads and writes the host root through a host
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis.containerSecurityContext" -}}
+{{- include "aegis.booleanV1" (dict "values" .Values "path" "containerSecurityContext.readOnlyRootFilesystem") -}}
 {{- $psc := .Values.podSecurityContext | default dict -}}
 {{- $nonRoot := include "aegis.runAsNonRoot" . -}}
 {{- $caps := .Values.containerSecurityContext.addCapabilities -}}
@@ -486,7 +556,9 @@ The rules go through aegis.networkPolicyGuardsV2 first.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis.networkPolicy" -}}
+{{- include "aegis.booleanV1" (dict "values" .Values "path" "networkPolicy.enabled") -}}
 {{- if .Values.networkPolicy.enabled }}
+{{- include "aegis.booleanV1" (dict "values" .Values "path" "networkPolicy.allowDNS") }}
 {{- include "aegis.networkPolicyGuardsV2" . }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

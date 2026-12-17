@@ -11,9 +11,11 @@ templates:
   - templates/networkpolicy.yaml
   - templates/serviceaccount.yaml
 tests:
-  # AC2: text, in the template that reads it and in one that does not.
+  # AC2: text. Helm renders the templates in reverse name order and stops at
+  # the first failure: serviceaccount.yaml here, whatever template reads the
+  # value. The guard runs in aegis.labels; allowDNS only in the policy.
   - it: refuses readOnlyRootFilesystem as text
-    template: templates/deployment.yaml
+    template: templates/serviceaccount.yaml
     set:
       containerSecurityContext.readOnlyRootFilesystem: "true"
     asserts:
@@ -21,23 +23,15 @@ tests:
           errorPattern: 'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got string\. '
 
   - it: refuses readOnlyRootFilesystem as text with a new line
-    template: templates/deployment.yaml
+    template: templates/serviceaccount.yaml
     set:
       containerSecurityContext.readOnlyRootFilesystem: "true\n  privileged: true"
     asserts:
       - failedTemplate:
           errorPattern: 'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got string\. '
 
-  - it: refuses networkPolicy.enabled as text, in the policy template
-    template: templates/networkpolicy.yaml
-    set:
-      networkPolicy.enabled: "false"
-    asserts:
-      - failedTemplate:
-          errorPattern: 'networkPolicy\.enabled must be a boolean \(true or false\), got string\. '
-
-  - it: refuses networkPolicy.enabled as text, in the deployment
-    template: templates/deployment.yaml
+  - it: refuses networkPolicy.enabled as text
+    template: templates/serviceaccount.yaml
     set:
       networkPolicy.enabled: "false"
     asserts:
@@ -52,7 +46,7 @@ tests:
       - failedTemplate:
           errorPattern: 'networkPolicy\.allowDNS must be a boolean \(true or false\), got string\. '
 
-  - it: refuses serviceAccount.create as text, in the ServiceAccount template
+  - it: refuses serviceAccount.create as text
     template: templates/serviceaccount.yaml
     set:
       serviceAccount.create: "false"
@@ -61,7 +55,7 @@ tests:
           errorPattern: 'serviceAccount\.create must be a boolean \(true or false\), got string\. '
 
   - it: refuses metrics.enabled as text
-    template: templates/deployment.yaml
+    template: templates/serviceaccount.yaml
     set:
       metrics.enabled: "false"
     asserts:
@@ -70,15 +64,15 @@ tests:
 
   # AC2: other types.
   - it: refuses a number
-    template: templates/deployment.yaml
+    template: templates/serviceaccount.yaml
     set:
-      serviceAccount.create: 0
+      metrics.enabled: 0
     asserts:
       - failedTemplate:
-          errorPattern: 'serviceAccount\.create must be a boolean \(true or false\), got float64\. '
+          errorPattern: 'metrics\.enabled must be a boolean \(true or false\), got float64\. '
 
   - it: refuses a list
-    template: templates/deployment.yaml
+    template: templates/serviceaccount.yaml
     set:
       metrics.enabled: []
     asserts:
@@ -86,7 +80,7 @@ tests:
           errorPattern: 'metrics\.enabled must be a boolean \(true or false\), got slice\. '
 
   - it: refuses a map
-    template: templates/deployment.yaml
+    template: templates/serviceaccount.yaml
     set:
       containerSecurityContext.readOnlyRootFilesystem: {}
     asserts:
@@ -94,7 +88,7 @@ tests:
           errorPattern: 'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got map\. '
 
   - it: refuses a parent that is not a map
-    template: templates/deployment.yaml
+    template: templates/serviceaccount.yaml
     set:
       networkPolicy: "off"
     asserts:

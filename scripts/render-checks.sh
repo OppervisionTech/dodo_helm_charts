@@ -1142,14 +1142,22 @@ expect_render "synthetics-browser: another runner.port" aegis-synthetics-browser
 
 # AC5, SAC3: booleans (M8, M9).
 for path in runner.allowPrivateTargets networkPolicy.enabled; do
+  re=${path/./\\.}
+  bad="${re} must be true or false, got"
+  null="${re} must be true or false, got null"
+  if [ "${path}" = networkPolicy.enabled ]; then
+    # The library guard (HU323) runs first, in aegis.labels, with its message.
+    bad="${re} must be a boolean \\(true or false\\), got"
+    null="${re} is missing or null: set it to true or false"
+  fi
   for value in false true no marker-label ''; do
-    sb_refused "${path} as the text '${value}'" "${path/./\\.} must be true or false, got string" --set-string "${path}=${value}"
+    sb_refused "${path} as the text '${value}'" "${bad} string" --set-string "${path}=${value}"
   done
-  sb_refused "${path} null" "${path/./\\.} must be true or false, got null" --set "${path}=null"
-  sb_refused "${path} as a number" "${path/./\\.} must be true or false, got int64" --set "${path}=1"
-  sb_refused "${path} as an empty list" "${path/./\\.} must be true or false, got slice" --set-json "${path}=[]"
-  sb_refused "${path} as a list" "${path/./\\.} must be true or false, got slice" --set-json "${path}=[\"marker-label\"]"
-  sb_refused "${path} as a map" "${path/./\\.} must be true or false, got map" --set-json "${path}={\"a\":\"marker-label\"}"
+  sb_refused "${path} null" "${null}" --set "${path}=null"
+  sb_refused "${path} as a number" "${bad} int64" --set "${path}=1"
+  sb_refused "${path} as an empty list" "${bad} slice" --set-json "${path}=[]"
+  sb_refused "${path} as a list" "${bad} slice" --set-json "${path}=[\"marker-label\"]"
+  sb_refused "${path} as a map" "${bad} map" --set-json "${path}={\"a\":\"marker-label\"}"
   sb_refused "${path%%.*} null" "${path%%.*} must be a map, got null" --set "${path%%.*}=null"
   sb_refused "${path%%.*} as text" "${path%%.*} must be a map, got string" --set "${path%%.*}=marker-label"
 done
@@ -1311,8 +1319,10 @@ expect_fail "ingestor: readOnlyRootFilesystem with a new line is refused" aegis-
 # AC2: numbers from --set (int64), lists and maps.
 expect_fail "ingestor: metrics.enabled=1 from --set is refused" aegis-ingestor \
   'metrics\.enabled must be a boolean \(true or false\), got int64\. ' '' --set metrics.enabled=1
+# metrics: the chart templates read serviceAccount and networkPolicy before any
+# helper, and stop at a Go template error on a parent that is not a map.
 expect_fail "ingestor: a parent that is not a map is refused" aegis-ingestor \
-  'serviceAccount must be a map, got bool\. ' '' --set serviceAccount=false
+  'metrics must be a map, got bool\. ' '' --set metrics=false
 
 # SAC3: no message shows the value.
 for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
