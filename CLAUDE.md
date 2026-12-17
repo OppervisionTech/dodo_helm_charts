@@ -8,7 +8,7 @@
 
 ## Responsabilidade
 
-O chart `aegis-agent`, que o cliente instala (`get.sh --mode k8s` do `dodo_agent`, ou `helm install` do registry OCI no GHCR), e a `_library` de que ele depende. Também guarda o RBAC de referência da remediação (`remediation/rbac-reference.yaml`), que o portal indica ao cliente.
+O chart `aegis-agent`, que o cliente instala (`get.sh --mode k8s` do `dodo_agent`, ou `helm install` do registry OCI no GHCR), e a `_library` de que ele depende. Também guarda o RBAC de referência da remediação (`remediation/rbac-reference.yaml`), que o dashboard indica ao cliente (Integrações > Kubernetes).
 
 **O deploy dos serviços da plataforma não é feito daqui.** Ele vive no `dodo_gitops` (manifestos aplicados pelo Flux, ADR-001 do `dodo_wiki`). Mudança de deploy de serviço vai só para lá. Os charts de serviço e de infraestrutura saíram na HU325 (ADR-005); a tag `service-charts-final` os guarda.
 

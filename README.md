@@ -33,6 +33,10 @@ docs/stories/            # Story files of the HUs of this repo
 ## Usage
 
 ```bash
+# Build the chart dependencies (_library into aegis-agent); the targets
+# below also do it
+make deps
+
 # Lint the charts
 make lint-all
 
@@ -46,7 +50,7 @@ make test
 
 ## Remediation RBAC
 
-`remediation/rbac-reference.yaml` is the RBAC that the portal points customers
+`remediation/rbac-reference.yaml` is the RBAC that the dashboard points customers
 to before they connect a cluster for automatic remediation: a namespace, a
 ServiceAccount and a ClusterRole with only the verbs the remediation executor
 uses. The customer applies it with their own access; nothing in this repo

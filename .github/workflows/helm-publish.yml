@@ -1,8 +1,9 @@
 name: Helm Publish (OCI)
 
 on:
-  # The agent chart publishes on every merge that changes it; by hand
-  # (workflow_dispatch) when a release has to be published again.
+  # The agent chart publishes on every merge that changes it. By hand
+  # (workflow_dispatch) only publishes a version that is not in GHCR yet,
+  # such as one whose push failed; a published version is never replaced.
   push:
     branches: [main]
     paths: ["charts/aegis-agent/**"]
