@@ -23,6 +23,9 @@
 # - Labels without a value in a NetworkPolicy selector (HU320).
 # - aegis-synthetics-browser (HU318): values that would open the network of the
 #   browser or turn on private targets.
+# - Booleans of the library helpers (HU323), in every chart that calls
+#   aegis.labels: text, null and left out, messages without values, and the
+#   conditions of the library defines against the guard list.
 #
 # Usage: scripts/render-checks.sh   (from the repo root, or anywhere)
 set -euo pipefail
@@ -1139,14 +1142,24 @@ expect_render "synthetics-browser: another runner.port" aegis-synthetics-browser
 
 # AC5, SAC3: booleans (M8, M9).
 for path in runner.allowPrivateTargets networkPolicy.enabled; do
+  re=${path/./\\.}
+  bad="${re} must be true or false, got"
+  null="${re} must be true or false, got null"
+  if [ "${path}" = networkPolicy.enabled ]; then
+    # The library guard (HU323) runs first, in aegis.labels, with its message:
+    # helm template and helm install render serviceaccount.yaml before the
+    # templates that call this chart's own guard. Its unit tests still reach it.
+    bad="${re} must be a boolean \\(true or false\\), got"
+    null="${re} is missing or null: set it to true or false"
+  fi
   for value in false true no marker-label ''; do
-    sb_refused "${path} as the text '${value}'" "${path/./\\.} must be true or false, got string" --set-string "${path}=${value}"
+    sb_refused "${path} as the text '${value}'" "${bad} string" --set-string "${path}=${value}"
   done
-  sb_refused "${path} null" "${path/./\\.} must be true or false, got null" --set "${path}=null"
-  sb_refused "${path} as a number" "${path/./\\.} must be true or false, got int64" --set "${path}=1"
-  sb_refused "${path} as an empty list" "${path/./\\.} must be true or false, got slice" --set-json "${path}=[]"
-  sb_refused "${path} as a list" "${path/./\\.} must be true or false, got slice" --set-json "${path}=[\"marker-label\"]"
-  sb_refused "${path} as a map" "${path/./\\.} must be true or false, got map" --set-json "${path}={\"a\":\"marker-label\"}"
+  sb_refused "${path} null" "${null}" --set "${path}=null"
+  sb_refused "${path} as a number" "${bad} int64" --set "${path}=1"
+  sb_refused "${path} as an empty list" "${bad} slice" --set-json "${path}=[]"
+  sb_refused "${path} as a list" "${bad} slice" --set-json "${path}=[\"marker-label\"]"
+  sb_refused "${path} as a map" "${bad} map" --set-json "${path}={\"a\":\"marker-label\"}"
   sb_refused "${path%%.*} null" "${path%%.*} must be a map, got null" --set "${path%%.*}=null"
   sb_refused "${path%%.*} as text" "${path%%.*} must be a map, got string" --set "${path%%.*}=marker-label"
 done
@@ -1161,6 +1174,237 @@ sb_refused "private targets with a short list" 'networkPolicy\.privateRanges mus
 # AC6: with the policy off only the booleans are checked.
 expect_render_without "synthetics-browser: no policy and null lists" aegis-synthetics-browser '^kind: Deployment$' '^kind: NetworkPolicy$' \
   --set networkPolicy.enabled=false --set networkPolicy.privateRanges=null --set networkPolicy.publicPorts=null --set networkPolicy.aiCoreSelector=null
+
+echo "--- library: booleans are true or false (HU323)"
+
+# The guard paths, read from the library: the range list of
+# aegis.booleanGuardsV1 and each "path" given to aegis.booleanV1.
+lib_helpers=charts/_library/templates/_helpers.tpl
+# lib_guard_paths HELPERS
+lib_guard_paths() {
+  awk '
+    /define "aegis\.booleanGuardsV1"/ { f = 1 }
+    f && /range \$path := list/ { r = 1 }
+    r { s = $0; while (match(s, /"[^"]+"/)) { print substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH) } }
+    r && /-}}/ { r = 0; f = 0 }
+    { s = $0; while (match(s, /"path" "[^"]+"/)) { print substr(s, RSTART + 8, RLENGTH - 9); s = substr(s, RSTART + RLENGTH) } }
+  ' "$(dirname "$1")"/*.tpl | sort -u
+}
+# lib_read_paths HELPERS: every .Values path read anywhere in the templates of
+# the library (every .tpl next to HELPERS), outside comments: in a condition,
+# through a variable, over two lines or written as it is. A boolean written
+# into the manifest as it is, like readOnlyRootFilesystem, is the worst kind.
+lib_strip_comments() {
+  perl -0777 -pe 's/\{\{-?\s*\/\*.*?\*\/\s*-?\}\}//gs' "$(dirname "$1")"/*.tpl
+}
+lib_read_paths() {
+  lib_strip_comments "$1" | grep -oE '\.Values(\.[A-Za-z0-9_]+)+' | sed 's/^\.Values\.//' | sort -u || true
+}
+# lib_whole_values HELPERS: prints ".Values" when .Values is read whole (index,
+# dig, a variable), which this check cannot follow. The one form allowed hands
+# it to aegis.booleanV1: (dict "values" .Values "path" ...).
+lib_whole_values() {
+  if lib_strip_comments "$1" | sed -E 's/"values" \$?\.Values "path"//g' | grep -qE '\.Values([^.A-Za-z0-9_]|$)'; then
+    echo ".Values"
+  fi
+}
+# Values that the library reads but that are not booleans: text, numbers,
+# lists and maps. A map here (podSecurityContext) has its own checks.
+LIB_NON_BOOLEANS='
+nameOverride
+fullnameOverride
+component
+gitSha
+extraAnnotations
+image.repository
+image.tag
+image.pullPolicy
+resources.requests.cpu
+resources.requests.memory
+resources.limits.cpu
+resources.limits.memory
+health.type
+health.liveness.path
+health.liveness.port
+health.liveness.initialDelay
+health.liveness.period
+health.liveness.timeout
+health.liveness.failureThreshold
+health.readiness.path
+health.readiness.port
+health.readiness.initialDelay
+health.readiness.period
+health.readiness.timeout
+health.readiness.failureThreshold
+serviceAccount.name
+serviceAccount.annotations
+podSecurityContext
+containerSecurityContext.addCapabilities
+networkPolicy
+networkPolicy.ingress
+networkPolicy.egress
+metrics.port
+metrics.path
+'
+# lib_unguarded HELPERS: the paths read that are neither in the guard nor in
+# LIB_NON_BOOLEANS, and .Values when it is read whole.
+lib_unguarded() {
+  local guard read path
+  guard=$(lib_guard_paths "$1")
+  read=$(lib_read_paths "$1")
+  for path in ${read}; do
+    in_list "${path}" "${guard}" || in_list "${path}" "${LIB_NON_BOOLEANS}" || echo "${path}"
+  done
+  lib_whole_values "$1"
+}
+
+# AC5: fixtures, a copy of the library with a new value read in one of the
+# ways a template can read it. Each must be found.
+# lib_fixture <name> <file name> <template text>: prints what lib_unguarded finds.
+lib_fixture() {
+  rm -rf "${tmp}/lib-$1"
+  cp -R "$(dirname "${lib_helpers}")" "${tmp}/lib-$1"
+  printf '%s\n' "$3" >>"${tmp}/lib-$1/$2"
+  lib_unguarded "${tmp}/lib-$1/_helpers.tpl"
+}
+lib_expect() {
+  if [ "$2" = "$3" ]; then ok "library: a new value $1 is found"; else ko "library: a new value $1 is found" "listed something else"; fi
+}
+lib_expect "read in a condition" "$(lib_fixture cond _helpers.tpl '{{- define "aegis.n" -}}{{- if .Values.nt.enabled }}x{{ end }}{{- end }}')" nt.enabled
+# shellcheck disable=SC2016 # the $ of the template variable is literal
+lib_expect "read through a variable" "$(lib_fixture var _helpers.tpl '{{- define "aegis.n" -}}{{- $e := .Values.nt.enabled }}{{ if $e }}x{{ end }}{{- end }}')" nt.enabled
+lib_expect "read in an action of two lines" "$(lib_fixture lines _helpers.tpl $'{{- define "aegis.n" -}}{{- if and\n  .Values.nt.enabled }}x{{ end }}{{- end }}')" nt.enabled
+lib_expect "written into the manifest as it is" "$(lib_fixture print _helpers.tpl '{{- define "aegis.n" -}}flag: {{ .Values.nt.enabled }}{{- end }}')" nt.enabled
+lib_expect "read in another file of the library" "$(lib_fixture file _other.tpl '{{- define "aegis.n" -}}{{- if .Values.nt.enabled }}x{{ end }}{{- end }}')" nt.enabled
+lib_expect "read with index on the whole .Values" "$(lib_fixture index _helpers.tpl '{{- define "aegis.n" -}}{{- if index .Values "nt" "enabled" }}x{{ end }}{{- end }}')" ".Values"
+lib_expect "named only in a comment" "$(lib_fixture comment _helpers.tpl '{{/* .Values.nt.enabled and .Values */}}')" ""
+out=$(lib_unguarded "${lib_helpers}")
+if [ -z "${out}" ]; then
+  ok "library: every value that the library reads is in the guard or in LIB_NON_BOOLEANS"
+else
+  ko "library: every value that the library reads is in the guard or in LIB_NON_BOOLEANS" "add it to aegis.booleanGuardsV1, or to LIB_NON_BOOLEANS here if it is not a boolean; read .Values by path, never whole"
+fi
+lib_guard=$(lib_guard_paths "${lib_helpers}")
+lib_read=$(lib_read_paths "${lib_helpers}")
+for path in ${LIB_NON_BOOLEANS}; do
+  if in_list "${path}" "${lib_guard}"; then
+    ko "library: ${path} is in LIB_NON_BOOLEANS but the guard checks it" "keep it only in the guard"
+  fi
+  if ! in_list "${path}" "${lib_read}"; then
+    ko "library: ${path} is in LIB_NON_BOOLEANS but the library does not read it" "remove it from LIB_NON_BOOLEANS"
+  fi
+done
+# The guard list itself: a value moved to LIB_NON_BOOLEANS by mistake would pass the check above.
+want=$'containerSecurityContext.readOnlyRootFilesystem\nmetrics.enabled\nnetworkPolicy.allowDNS\nnetworkPolicy.enabled\nserviceAccount.create'
+out=${lib_guard}
+if [ "${out}" = "${want}" ]; then
+  ok "library: the guard checks the five booleans"
+else
+  ko "library: the guard checks the five booleans" "the guard list is not the expected one"
+fi
+
+# AC2, AC3, SAC2: every chart that calls aegis.labels, and every boolean whose
+# parent map is in its values.yaml. networkPolicy only where the library policy is used.
+lib_charts=$(grep -lE 'include +"aegis\.labels"' charts/*/templates/*.yaml | cut -d/ -f2 | grep -vx aegis-agent | sort -u || true)
+if [ -z "${lib_charts}" ]; then
+  ko "library: charts that call aegis.labels" "none found"
+fi
+for chart in ${lib_charts}; do
+  if [ ! -e "charts/${chart}/Chart.lock" ]; then new_locks+=("charts/${chart}/Chart.lock"); fi
+  helm dependency build --skip-refresh "charts/${chart}" >/dev/null
+  checked=0
+  for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
+    parent=${path%%.*}
+    grep -q "^${parent}:" "charts/${chart}/values.yaml" || continue
+    # A chart with its own NetworkPolicy template has its own guard (HU318).
+    if [ "${parent}" = networkPolicy ] && ! in_list "${chart}" "${np_charts}"; then continue; fi
+    re=${path//./\\.}
+    checked=$((checked + 1))
+    expect_fail "${chart}: --set-string ${path}=false is refused" "${chart}" \
+      "${re} must be a boolean \\(true or false\\), got string\\. " '' \
+      --set-string "${path}=false"
+    expect_fail "${chart}: --set ${path}=null is refused" "${chart}" \
+      "${re} is missing or null: set it to true or false" '' \
+      --set "${path}=null"
+  done
+  if [ "${checked}" -eq 0 ]; then
+    expect_render "${chart}: renders without any of the maps" "${chart}" '^kind: '
+  fi
+done
+
+# AC3: a value left blank in a values file, as an operator writes it.
+printf 'networkPolicy:\n  enabled:\n' >"${tmp}/np-blank.yaml"
+expect_fail "ingestor: networkPolicy.enabled left blank is refused" aegis-ingestor \
+  'networkPolicy\.enabled is missing or null: set it to true or false' '' -f "${tmp}/np-blank.yaml"
+printf 'containerSecurityContext:\n  readOnlyRootFilesystem:\n' >"${tmp}/rofs-blank.yaml"
+expect_fail "ingestor: readOnlyRootFilesystem left blank is refused" aegis-ingestor \
+  'containerSecurityContext\.readOnlyRootFilesystem is missing or null: set it to true or false' '' -f "${tmp}/rofs-blank.yaml"
+# The key deleted: what --reuse-values from an older chart can do.
+printf 'serviceAccount:\n  create: null\n' >"${tmp}/sa-null.yaml"
+expect_fail "ingestor: serviceAccount.create null in a file is refused" aegis-ingestor \
+  'serviceAccount\.create is missing or null: set it to true or false' '' -f "${tmp}/sa-null.yaml"
+
+# SAC1: a new line in readOnlyRootFilesystem adds no field to the securityContext.
+printf 'containerSecurityContext:\n  readOnlyRootFilesystem: "true\\n  privileged: true"\n' >"${tmp}/rofs-inject.yaml"
+expect_fail "ingestor: readOnlyRootFilesystem with a new line is refused" aegis-ingestor \
+  'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got string\. ' 'privileged' \
+  -f "${tmp}/rofs-inject.yaml"
+
+# AC2: numbers from --set (int64), lists and maps.
+expect_fail "ingestor: metrics.enabled=1 from --set is refused" aegis-ingestor \
+  'metrics\.enabled must be a boolean \(true or false\), got int64\. ' '' --set metrics.enabled=1
+# metrics: the chart templates read serviceAccount and networkPolicy before any
+# helper, and stop at a Go template error on a parent that is not a map.
+expect_fail "ingestor: a parent that is not a map is refused" aegis-ingestor \
+  'metrics must be a map, got bool\. ' '' --set metrics=false
+
+# SAC3: no message shows the value.
+for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
+  expect_fail "ingestor: the message for ${path} does not show the value" aegis-ingestor \
+    'must be a boolean' 'marker-bool-323' --set-string "${path}=marker-bool-323"
+done
+expect_fail "ingestor: the message for a parent does not show the value" aegis-ingestor \
+  'metrics must be a map, got string\. ' 'marker-bool-323' --set-string metrics=marker-bool-323
+
+# D2: in a parent chart, an older copy of the library can replace
+# aegis.labels, without the guard. aegis.containerSecurityContext and
+# aegis.networkPolicy call the guard themselves, for text; nulls are below.
+# Go ignores a define with an empty body.
+mkdir -p "${tmp}/parent-labels/charts" "${tmp}/parent-labels/templates"
+printf 'apiVersion: v2\nname: parent-labels\nversion: 0.0.1\n' >"${tmp}/parent-labels/Chart.yaml"
+cat >"${tmp}/parent-labels/templates/_old.tpl" <<'EOF'
+{{- define "aegis.labels" -}}
+app.kubernetes.io/name: old-library
+{{- end }}
+EOF
+cp -R charts/aegis-ingestor "${tmp}/parent-labels/charts/"
+expect_render "parent chart: the older aegis.labels is the one in use" "${tmp}/parent-labels" \
+  'app\.kubernetes\.io/name: old-library'
+expect_fail "parent chart: readOnlyRootFilesystem as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'containerSecurityContext\.readOnlyRootFilesystem must be a boolean' '' \
+  --set-string aegis-ingestor.containerSecurityContext.readOnlyRootFilesystem=false
+expect_fail "parent chart: allowDNS as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'networkPolicy\.allowDNS must be a boolean' '' \
+  --set-string aegis-ingestor.networkPolicy.allowDNS=false
+expect_fail "parent chart: networkPolicy.enabled as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'networkPolicy\.enabled must be a boolean' '' \
+  --set-string aegis-ingestor.networkPolicy.enabled=false
+# Residual risks, written in the story: with an older aegis.labels, text in
+# metrics.enabled and a null in networkPolicy.enabled or serviceAccount.create
+# pass, because the chart templates skip the resource before any helper runs.
+expect_render "parent chart: metrics.enabled is checked only in aegis.labels" "${tmp}/parent-labels" \
+  '^kind: Deployment$' --set-string aegis-ingestor.metrics.enabled=false
+expect_render_without "parent chart: a null networkPolicy.enabled passes with an older aegis.labels" "${tmp}/parent-labels" \
+  '^kind: Deployment$' '^kind: NetworkPolicy$' --set aegis-ingestor.networkPolicy.enabled=null
+expect_render_without "parent chart: a null serviceAccount.create passes with an older aegis.labels" "${tmp}/parent-labels" \
+  '^kind: Deployment$' '^kind: ServiceAccount$' --set aegis-ingestor.serviceAccount.create=null
+
+# AC4: true and false are accepted.
+for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
+  for v in true false; do
+    expect_render "ingestor: --set ${path}=${v} renders" aegis-ingestor '^kind: Deployment$' --set "${path}=${v}"
+  done
+done
 
 if [ "${fails}" -gt 0 ]; then
   echo "${fails} render check(s) failed"
