@@ -26,6 +26,10 @@
 # - Booleans of the library helpers (HU323), in every chart that calls
 #   aegis.labels: text, null and left out, messages without values, and the
 #   conditions of the library defines against the guard list.
+# - Booleans of every chart that uses the library (HU324), but the agent:
+#   every boolean of its values.yaml, listed by Helm itself, must be in the
+#   chart's call to aegis.booleanGuardsV2 and refuse text and null; and the
+#   call still works in a parent chart with an older library.
 #
 # Usage: scripts/render-checks.sh   (from the repo root, or anywhere)
 set -euo pipefail
@@ -1389,15 +1393,18 @@ expect_fail "parent chart: allowDNS as text is refused with an older aegis.label
 expect_fail "parent chart: networkPolicy.enabled as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
   'networkPolicy\.enabled must be a boolean' '' \
   --set-string aegis-ingestor.networkPolicy.enabled=false
-# Residual risks, written in the story: with an older aegis.labels, text in
-# metrics.enabled and a null in networkPolicy.enabled or serviceAccount.create
-# pass, because the chart templates skip the resource before any helper runs.
-expect_render "parent chart: metrics.enabled is checked only in aegis.labels" "${tmp}/parent-labels" \
-  '^kind: Deployment$' --set-string aegis-ingestor.metrics.enabled=false
-expect_render_without "parent chart: a null networkPolicy.enabled passes with an older aegis.labels" "${tmp}/parent-labels" \
-  '^kind: Deployment$' '^kind: NetworkPolicy$' --set aegis-ingestor.networkPolicy.enabled=null
-expect_render_without "parent chart: a null serviceAccount.create passes with an older aegis.labels" "${tmp}/parent-labels" \
-  '^kind: Deployment$' '^kind: ServiceAccount$' --set aegis-ingestor.serviceAccount.create=null
+# HU323 left these three as residual risks: with an older aegis.labels, the
+# chart templates skip the resource before any library helper runs. The
+# chart's own call to aegis.booleanGuardsV2 (HU324) refuses them.
+expect_fail "parent chart: metrics.enabled as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'metrics\.enabled must be a boolean \(true or false\), got string\. ' '' \
+  --set-string aegis-ingestor.metrics.enabled=false
+expect_fail "parent chart: a null networkPolicy.enabled is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'networkPolicy\.enabled is missing or null: set it to true or false' '' \
+  --set aegis-ingestor.networkPolicy.enabled=null
+expect_fail "parent chart: a null serviceAccount.create is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'serviceAccount\.create is missing or null: set it to true or false' '' \
+  --set aegis-ingestor.serviceAccount.create=null
 
 # AC4: true and false are accepted.
 for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
@@ -1405,6 +1412,454 @@ for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enable
     expect_render "ingestor: --set ${path}=${v} renders" aegis-ingestor '^kind: Deployment$' --set "${path}=${v}"
   done
 done
+
+echo "--- charts: every boolean of values.yaml is true or false (HU324)"
+
+# The booleans of a values.yaml, read by Helm itself, so the list is the one
+# the templates see (YAML 1.1: yes and on are booleans for Helm, text for
+# yq 4). The file becomes the values of a probe chart, which prints one
+# comment line per boolean. In a list of maps, the path says key[] and stands
+# for every item (cronJobs.jobs[].enabled). A boolean that is itself a list
+# item, in the maps of a list inside a list, or under a key with a dot, has
+# no path for the guard: refused. Text that only looks like a boolean is not.
+mkdir -p "${tmp}/probe/templates"
+printf 'apiVersion: v2\nname: probe\nversion: 0.0.1\n' >"${tmp}/probe/Chart.yaml"
+cat >"${tmp}/probe/templates/list.yaml" <<'EOF'
+{{- define "probe.walk" -}}
+{{- $prefix := .prefix -}}
+{{- $bad := .bad -}}
+{{- range $k, $v := .node -}}
+{{- $path := ternary $k (printf "%s.%s" $prefix $k) (eq $prefix "") -}}
+{{- $why := $bad -}}
+{{- if and (not $why) (contains "." $k) }}{{ $why = "key with a dot" }}{{ end -}}
+{{- if kindIs "bool" $v -}}
+{{- if $why }}{{ fail (printf "%s: %s: no path for the guard" $path $why) }}{{ end }}
+# bool: {{ $path }}
+{{- else if kindIs "map" $v -}}
+{{- include "probe.walk" (dict "node" $v "prefix" $path "bad" $why) -}}
+{{- else if kindIs "slice" $v -}}
+{{- include "probe.list" (dict "node" $v "path" $path "bad" $why "depth" 1) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- define "probe.list" -}}
+{{- $path := .path -}}
+{{- $bad := .bad -}}
+{{- $depth := .depth -}}
+{{- range $item := .node -}}
+{{- if kindIs "bool" $item -}}
+{{- fail (printf "%s: boolean as a list item: no path for the guard" $path) -}}
+{{- else if kindIs "map" $item -}}
+{{- $why := $bad -}}
+{{- if and (not $why) (gt $depth 1) }}{{ $why = "list inside a list" }}{{ end -}}
+{{- include "probe.walk" (dict "node" $item "prefix" (printf "%s[]" $path) "bad" $why) -}}
+{{- else if kindIs "slice" $item -}}
+{{- include "probe.list" (dict "node" $item "path" $path "bad" $bad "depth" (add1 $depth)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- include "probe.walk" (dict "node" .Values "prefix" "" "bad" "") }}
+EOF
+# probe_bools <values file>: its boolean paths, sorted, one per line.
+probe_bools() {
+  local listed
+  cp "$1" "${tmp}/probe/values.yaml"
+  listed=$(helm template p "${tmp}/probe" 2>&1) || {
+    printf '%s\n' "${listed}"
+    return 1
+  }
+  sed -n 's/^# bool: //p' <<<"${listed}" | LC_ALL=C sort -u
+}
+
+# probe_lists <name> <values text> <the paths it must list> / probe_rejects <name> <values text> <regex>
+probe_lists() {
+  printf '%s' "$2" >"${tmp}/probe-case.yaml"
+  if ! out=$(probe_bools "${tmp}/probe-case.yaml"); then
+    ko "$1" "failed, expected the list"
+  elif [ "${out}" != "$3" ]; then
+    ko "$1" "listed something else"
+  else
+    ok "$1"
+  fi
+}
+probe_rejects() {
+  printf '%s' "$2" >"${tmp}/probe-case.yaml"
+  if out=$(probe_bools "${tmp}/probe-case.yaml"); then
+    ko "$1" "accepted, expected a failure"
+  elif ! grep -Eq -- "$3" <<<"${out}"; then
+    ko "$1" "error does not match /$3/"
+  else
+    ok "$1"
+  fi
+}
+probe_lists "probe: nested maps, sorted" \
+  $'b:\n  z: true\n  a:\n    en: false\na: true\n' \
+  $'a\nb.a.en\nb.z'
+# The same YAML 1.1 turns a key named on into "true": the path is the one
+# Helm sees, and the one --set must use.
+probe_lists "probe: a key named on is the key true for Helm" \
+  $'a:\n  on: true\n' \
+  'a.true'
+probe_lists "probe: yes, no, on and off are booleans for Helm" \
+  $'a:\n  b: yes\n  c: Off\n' \
+  $'a.b\na.c'
+probe_lists "probe: quoted, empty, null and text values are not booleans" \
+  $'a:\n  t: "true"\n  e:\n  n: null\n  s: x\n  l: ["true"]\n  m: {}\nb: false\n' \
+  'b'
+probe_lists "probe: a boolean in the maps of a list is listed once" \
+  $'a:\n  items:\n    - name: x\n      en: true\n    - en: false\n' \
+  'a.items[].en'
+probe_rejects "probe: a boolean as a list item" \
+  $'a:\n  flags:\n    - x\n    - true\n' \
+  'a\.flags: boolean as a list item'
+probe_rejects "probe: a boolean in a list inside a list" \
+  $'a:\n  m:\n    - [x, false]\n' \
+  'a\.m: boolean as a list item'
+probe_rejects "probe: a boolean in the maps of a list inside a list" \
+  $'a:\n  m:\n    - - en: true\n' \
+  'a\.m\[\]\.en: list inside a list'
+probe_lists "probe: text with true in a list is not a boolean" \
+  $'args:\n  - "--feature-gates=A:true,B:false"\n  - [x, "false"]\nb: true\n' \
+  'b'
+probe_rejects "probe: a boolean under a key with a dot" \
+  $'a:\n  "x.y":\n    en: true\n' \
+  'a\.x\.y\.en: key with a dot'
+
+# guard_paths <chart dir>: the paths of the chart's one call to
+# aegis.booleanGuardsV2, sorted. Exit 2 when there is no call or more than one,
+# and 3 when anything but the HU324 comment, or the own guard of the
+# aegis-synthetics-browser (HU318), comes before it in its file: an if around
+# the call on a value that is not in the list would pass every other check.
+# The line of the call has to start with it, so the if cannot open there.
+guard_paths() {
+  local files count
+  files=$(grep -l 'include "aegis\.booleanGuardsV2"' "$1"/templates/*.yaml 2>/dev/null || true)
+  # shellcheck disable=SC2086 # one path per word: chart file names have no spaces
+  count=$(cat /dev/null ${files} | grep -c 'include "aegis\.booleanGuardsV2"' || true)
+  if [ "${count}" != 1 ]; then return 2; fi
+  # shellcheck disable=SC2086 # one path per word, as above
+  if ! awk '
+    /^\{\{- include "aegis\.booleanGuardsV2" \(dict "values" \.Values "paths" \(list$/ { exit 0 }
+    /^\{\{- \/\* HU324: .* \*\/ -\}\}$/ { next }
+    /^\{\{- include "aegis-synthetics-browser\.guards" \. \}\}$/ { next }
+    { exit 1 }
+  ' ${files}; then return 3; fi
+  # shellcheck disable=SC2086 # one path per word, as above
+  awk '
+    /include "aegis\.booleanGuardsV2"/ { on = 1 }
+    on {
+      s = $0
+      while (match(s, /"[^"]+"/)) {
+        p = substr(s, RSTART + 1, RLENGTH - 2)
+        s = substr(s, RSTART + RLENGTH)
+        if (p != "aegis.booleanGuardsV2" && p != "values" && p != "paths") print p
+      }
+    }
+    on && /\)\)/ { exit }
+  ' ${files} | LC_ALL=C sort
+}
+
+# guard_list_matches <chart dir>: 0 when the call lists exactly the booleans
+# of values.yaml; 1 when they differ (the difference is in out); 2 without one
+# call; 3 when something comes before the call.
+guard_list_matches() {
+  local have want rc=0
+  have=$(guard_paths "$1") || rc=$?
+  if [ "${rc}" != 0 ]; then return "${rc}"; fi
+  want=$(probe_bools "$1/values.yaml") || {
+    out=${want}
+    return 1
+  }
+  out=$(diff <(printf '%s\n' "${have}") <(printf '%s\n' "${want}")) && return 0
+  return 1
+}
+
+# An older library, as in the aegis-agent 0.9.0 (AC6): the library of this
+# branch with every guard call taken out and the guard defines renamed, plus a
+# marker label to prove it is the copy in use. In a parent chart its helpers
+# replace those of every subchart, aegis.labels among them.
+sed -E \
+  -e '/include "aegis\.boolean(GuardsV1|V1|GuardsV2|AtV2)"/d' \
+  -e 's/define "aegis\.boolean(GuardsV1|V1|GuardsV2|AtV2)"/define "old.unused\1"/' \
+  charts/_library/templates/_helpers.tpl |
+  awk '{ print } /define "aegis\.labels"/ { print "old-library: \"true\"" }' >"${tmp}/old-library.tpl"
+if grep -Eq '(include|define) "aegis\.boolean' "${tmp}/old-library.tpl"; then
+  ko "older library: the copy has no guard left" "it still names a guard"
+else
+  ok "older library: the copy has no guard left"
+fi
+
+# wrap <chart dir> <name>: a parent chart, ${tmp}/wrap/<name>, with the older
+# library and the chart as its only subchart.
+wrap() {
+  local dir="${tmp}/wrap/$2"
+  rm -rf "${dir}"
+  mkdir -p "${dir}/charts" "${dir}/templates"
+  printf 'apiVersion: v2\nname: wrap\nversion: 0.0.1\n' >"${dir}/Chart.yaml"
+  cp "${tmp}/old-library.tpl" "${dir}/templates/_old.tpl"
+  cp -R "$1" "${dir}/charts/"
+}
+
+# refuses <parent chart> <subchart name> <path>: text and null in the path
+# stop the render with the guard message, and the text is not in it. In the
+# parent chart with the older library, the library guard of aegis.labels
+# (HU323), which has the same words, cannot answer first: only the chart's
+# own call can. The null case proves the call is outside any if. In a path
+# with key[], --set goes to the first item (and replaces the list). The
+# aegis-synthetics-browser guard (HU318) has its own words.
+refuses() {
+  local parent=$1 sub=$2 path=${3//\[\]/[0]} re
+  re=${path//./\\.}
+  re=${re//\[/\\[}
+  re=${re//\]/\\]}
+  path="${sub}.${path}"
+  if render "${parent}" --set-string "${path}=marker-bool-324"; then
+    out="text: render passed"
+    return 1
+  fi
+  if ! grep -Eq "${re} must be (a boolean \\(true or false\\)|true or false), got string\\. " <<<"${out}" ||
+    grep -q marker-bool-324 <<<"${out}"; then
+    out="text: ${out}"
+    return 1
+  fi
+  if render "${parent}" --set "${path}=null"; then
+    out="null: render passed"
+    return 1
+  fi
+  if ! grep -Eq "${re} (is missing or null: set it to true or false|must be true or false, got null\\. )" <<<"${out}"; then
+    out="null: ${out}"
+    return 1
+  fi
+}
+
+# AC2, AC3, AC5, SAC2, SAC3: every chart with the library as a dependency, but
+# the agent, which has its own guard for every boolean it reads (HU313, HU316).
+v2_charts=$(grep -lE '^ *- name: aegis-library$' charts/*/Chart.yaml | cut -d/ -f2 | grep -vx aegis-agent | sort || true)
+# Every chart directory is one of them, or one of the known others: a chart
+# whose Chart.yaml writes the dependency another way is not left out quietly.
+unclassified=""
+for dir in charts/*/; do
+  name=$(basename "${dir}")
+  case ${name} in _library | aegis-agent | aegis-falco) continue ;; esac
+  in_list "${name}" "${v2_charts}" || unclassified="${unclassified} ${name}"
+done
+if [ -z "${unclassified}" ] && in_list aegis-kong "${v2_charts}"; then
+  ok "charts: every chart but the agent and falco has the library and is checked"
+else
+  out=""
+  ko "charts: every chart but the agent and falco has the library and is checked" "left out:${unclassified:- aegis-kong}"
+fi
+total=0
+for chart in ${v2_charts}; do
+  if [ ! -e "charts/${chart}/Chart.lock" ]; then new_locks+=("charts/${chart}/Chart.lock"); fi
+  helm dependency build --skip-refresh "charts/${chart}" >/dev/null
+  rc=0
+  guard_list_matches "charts/${chart}" || rc=$?
+  case ${rc} in
+  0) ok "${chart}: the aegis.booleanGuardsV2 call lists every boolean of values.yaml" ;;
+  2)
+    out=""
+    ko "${chart}: one call to aegis.booleanGuardsV2" "found none, or more than one"
+    continue
+    ;;
+  3)
+    out=""
+    ko "${chart}: the aegis.booleanGuardsV2 call is the first thing in its file" "something comes before it"
+    ;;
+  *) ko "${chart}: the aegis.booleanGuardsV2 call lists every boolean of values.yaml" "differs (< call, > values.yaml)" ;;
+  esac
+  refused=0
+  bad=0
+  wrap "charts/${chart}" "${chart}"
+  expect_render "${chart}: the older library is the one in use around it" "${tmp}/wrap/${chart}" \
+    '^ +old-library: "true"$'
+  for path in $(probe_bools "charts/${chart}/values.yaml"); do
+    total=$((total + 1))
+    if refuses "${tmp}/wrap/${chart}" "${chart}" "${path}"; then
+      refused=$((refused + 1))
+    else
+      bad=$((bad + 1))
+      ko "${chart}: ${path} refuses text and null" "see below"
+    fi
+  done
+  if [ "${bad}" -eq 0 ]; then ok "${chart}: ${refused} booleans refuse text and null"; fi
+done
+echo "      ${total} booleans checked"
+
+# AC5: the forms that must break the CI.
+mkdir -p "${tmp}/v2"
+cp -R charts/aegis-redis "${tmp}/v2/new-bool"
+printf 'zzNew:\n  enabled: true\n' >>"${tmp}/v2/new-bool/values.yaml"
+rc=0
+guard_list_matches "${tmp}/v2/new-bool" || rc=$?
+if [ "${rc}" = 1 ] && grep -q '> zzNew\.enabled' <<<"${out}"; then
+  ok "CI: a new boolean in values.yaml without a guard is caught"
+else
+  ko "CI: a new boolean in values.yaml without a guard is caught" "exit ${rc}"
+fi
+cp -R charts/aegis-redis "${tmp}/v2/stale"
+awk '{ print } /include "aegis\.booleanGuardsV2"/ { print "  \"zz.stale\"" }' \
+  charts/aegis-redis/templates/statefulset.yaml >"${tmp}/v2/stale/templates/statefulset.yaml"
+rc=0
+guard_list_matches "${tmp}/v2/stale" || rc=$?
+if [ "${rc}" = 1 ] && grep -q '< zz\.stale' <<<"${out}"; then
+  ok "CI: a guard path that is not in values.yaml is caught"
+else
+  ko "CI: a guard path that is not in values.yaml is caught" "exit ${rc}"
+fi
+cp -R charts/aegis-redis "${tmp}/v2/no-call"
+grep -v 'aegis\.booleanGuardsV2' charts/aegis-redis/templates/statefulset.yaml >"${tmp}/v2/no-call/templates/statefulset.yaml" || true
+rc=0
+guard_list_matches "${tmp}/v2/no-call" || rc=$?
+if [ "${rc}" = 2 ]; then
+  ok "CI: a chart without the call is caught"
+else
+  ko "CI: a chart without the call is caught" "exit ${rc}"
+fi
+# The call moved inside an if on a library boolean that is on by default:
+# text still fails, a null in that value skips the call, and refuses catches
+# it, because the older library around the chart has no guard to answer.
+cp -R charts/aegis-redis "${tmp}/v2/in-if"
+awk '
+  /include "aegis\.booleanGuardsV2"/ { print "{{- if .Values.networkPolicy.enabled }}"; on = 1 }
+  { print }
+  on && /\)\)/ { print "{{- end }}"; on = 0 }
+' charts/aegis-redis/templates/statefulset.yaml >"${tmp}/v2/in-if/templates/statefulset.yaml"
+wrap "${tmp}/v2/in-if" in-if
+if ! grep -q 'if .Values.networkPolicy.enabled' "${tmp}/v2/in-if/templates/statefulset.yaml"; then
+  ko "CI: a call inside an if is caught" "the fixture has no call to move"
+elif refuses "${tmp}/wrap/in-if" aegis-redis networkPolicy.enabled; then
+  ko "CI: a call inside an if is caught" "text and null were refused"
+else
+  ok "CI: a call inside an if is caught"
+fi
+
+# An if on a value that is not in the list (text): the null cases still fail,
+# so only the check of what comes before the call catches it.
+cp -R charts/aegis-redis "${tmp}/v2/text-if"
+awk '
+  /include "aegis\.booleanGuardsV2"/ { print "{{- if .Values.image.repository }}"; on = 1 }
+  { print }
+  on && /\)\)/ { print "{{- end }}"; on = 0 }
+' charts/aegis-redis/templates/statefulset.yaml >"${tmp}/v2/text-if/templates/statefulset.yaml"
+rc=0
+guard_list_matches "${tmp}/v2/text-if" || rc=$?
+if [ "${rc}" = 3 ]; then
+  ok "CI: a call inside an if on text is caught"
+else
+  ko "CI: a call inside an if on text is caught" "exit ${rc}"
+fi
+
+# The same if, opened on the line of the call: nothing comes before that line,
+# so the line itself has to start with the call.
+cp -R charts/aegis-redis "${tmp}/v2/text-if-same-line"
+awk '
+  /include "aegis\.booleanGuardsV2"/ { sub(/^/, "{{- if .Values.image.repository }}"); on = 1 }
+  on && /\)\)/ { sub(/$/, "{{- end }}"); on = 0 }
+  { print }
+' charts/aegis-redis/templates/statefulset.yaml >"${tmp}/v2/text-if-same-line/templates/statefulset.yaml"
+rc=0
+guard_list_matches "${tmp}/v2/text-if-same-line" || rc=$?
+if [ "${rc}" = 3 ]; then
+  ok "CI: an if opened on the line of the call is caught"
+else
+  ko "CI: an if opened on the line of the call is caught" "exit ${rc}"
+fi
+
+# AC2, SAC1: the values that go into the manifest as they are, by file, and
+# the other kinds, in one chart of each group.
+printf 'plugins:\n  corsApi:\n    credentials: "true\\n    origins: [\\"*\\"]"\n' >"${tmp}/cors-inject.yaml"
+expect_fail "kong: corsApi.credentials with a new line is refused" aegis-kong \
+  'plugins\.corsApi\.credentials must be a boolean \(true or false\), got string\. ' 'origins' \
+  -f "${tmp}/cors-inject.yaml"
+printf 'kafka:\n  config:\n    autoCreateTopicsEnable: "false\\n    delete.topic.enable: true"\n' >"${tmp}/kafka-inject.yaml"
+expect_fail "kafka: autoCreateTopicsEnable with a new line is refused" aegis-kafka \
+  'kafka\.config\.autoCreateTopicsEnable must be a boolean \(true or false\), got string\. ' 'delete\.topic' \
+  -f "${tmp}/kafka-inject.yaml"
+expect_fail "kong: jwtAuth.enabled=0 from --set (int64) is refused" aegis-kong \
+  'plugins\.jwtAuth\.enabled must be a boolean \(true or false\), got int64\. ' '' --set plugins.jwtAuth.enabled=0
+expect_fail "kong: a list in jwtAuth.enabled is refused" aegis-kong \
+  'plugins\.jwtAuth\.enabled must be a boolean \(true or false\), got slice\. ' 'marker-bool-324' \
+  --set-json 'plugins.jwtAuth.enabled=["marker-bool-324"]'
+expect_fail "kong: a map in routes.ingestor.tls.enabled is refused" aegis-kong \
+  'routes\.ingestor\.tls\.enabled must be a boolean \(true or false\), got map\. ' 'marker-bool-324' \
+  --set-json 'routes.ingestor.tls.enabled={"k":"marker-bool-324"}'
+expect_fail "kong: a level that is not a map is refused by name" aegis-kong \
+  'routes\.ingestor must be a map, got string\. It holds routes\.ingestor\.' 'marker-bool-324' \
+  --set-string routes.ingestor=marker-bool-324
+expect_fail "kong: a null level is refused by name" aegis-kong \
+  'routes\.ingestor is missing or null\. It holds routes\.ingestor\.enabled \(true or false\)\. ' '' \
+  --set routes.ingestor=null
+printf 'ingress:\n  enabled: 0\n' >"${tmp}/ingress-zero.yaml"
+expect_fail "query-api: 0 in a values file (float64) is refused" aegis-query-api \
+  'ingress\.enabled must be a boolean \(true or false\), got float64\. ' '' -f "${tmp}/ingress-zero.yaml"
+printf 'ingress:\n  enabled:\n' >"${tmp}/ingress-blank.yaml"
+expect_fail "query-api: ingress.enabled left blank is refused" aegis-query-api \
+  'ingress\.enabled is missing or null: set it to true or false' '' -f "${tmp}/ingress-blank.yaml"
+expect_fail "kong: the message for a null explains the upgrade that keeps the release values" aegis-kong \
+  'helm upgrade <release> <chart> -n <namespace> --reset-then-reuse-values --set plugins\.jwtAuth\.enabled=<true or false> \(Helm 3\.14\+; in a parent chart, the subchart name or alias goes in front of the path\)\.' '' \
+  --set plugins.jwtAuth.enabled=null
+
+# A boolean in the maps of a list (cronJobs.jobs[].enabled): every item.
+printf 'cronJobs:\n  jobs:\n    - name: a\n      enabled: true\n    - name: b\n' >"${tmp}/job-missing.yaml"
+expect_fail "portal-bff: a job without enabled is refused by its position" aegis-portal-bff \
+  'cronJobs\.jobs\[1\]\.enabled is missing or null: set it to true or false\. .* -f <file>' '' \
+  -f "${tmp}/job-missing.yaml"
+printf 'cronJobs:\n  jobs:\n    - name: a\n      enabled: true\n    - name: b\n      enabled: "false"\n' >"${tmp}/job-text.yaml"
+expect_fail "portal-bff: a job with enabled as text in a file is refused" aegis-portal-bff \
+  'cronJobs\.jobs\[1\]\.enabled must be a boolean \(true or false\), got string\. ' '' \
+  -f "${tmp}/job-text.yaml"
+expect_fail "portal-bff: a job that is not a map is refused" aegis-portal-bff \
+  'cronJobs\.jobs\[0\] must be a map, got string\. It holds cronJobs\.jobs\[\]\.enabled' 'marker-bool-324' \
+  --set-json 'cronJobs.jobs=["marker-bool-324"]'
+expect_fail "portal-bff: jobs that is not a list is refused" aegis-portal-bff \
+  'cronJobs\.jobs must be a list, got map\. Its items hold cronJobs\.jobs\[\]\.enabled' 'marker-bool-324' \
+  --set-json 'cronJobs.jobs={"k":"marker-bool-324"}'
+expect_render "portal-bff: an empty list of jobs renders" aegis-portal-bff \
+  '^kind: Deployment$' --set-json 'cronJobs.jobs=[]'
+
+# AC4: true and false are accepted, and do what they say.
+expect_render_without "kong: jwtAuth.enabled=false renders without the JWT plugin" aegis-kong \
+  '^kind: KongPlugin$' '^plugin: jwt$' --set plugins.jwtAuth.enabled=false
+expect_render "query-api: ingress.enabled=true renders the Ingress" aegis-query-api \
+  '^kind: Ingress$' --set ingress.enabled=true
+
+# AC6: a parent chart with the older library (above) and two charts of this
+# branch side by side. The chart's own call still finds aegis.booleanGuardsV2
+# in the chart's copy of the library.
+wrap charts/aegis-ingestor parent-old
+cp -R charts/aegis-query-api "${tmp}/wrap/parent-old/charts/"
+expect_render "parent chart (older library): it is the copy in use" "${tmp}/wrap/parent-old" \
+  '^ +old-library: "true"$'
+for path in hpa.enabled containerSecurityContext.readOnlyRootFilesystem metrics.enabled; do
+  expect_fail "parent chart (older library): ${path} as text is refused" "${tmp}/wrap/parent-old" \
+    "${path//./\\.} must be a boolean \\(true or false\\), got string\\. " '' \
+    --set-string "aegis-ingestor.${path}=false"
+done
+for path in pdb.enabled networkPolicy.enabled serviceAccount.create; do
+  expect_fail "parent chart (older library): a null ${path} is refused" "${tmp}/wrap/parent-old" \
+    "${path//./\\.} is missing or null: set it to true or false" '' \
+    --set "aegis-ingestor.${path}=null"
+done
+expect_fail "parent chart (older library): the sibling refuses its ingress.enabled as text" "${tmp}/wrap/parent-old" \
+  'ingress\.enabled must be a boolean \(true or false\), got string\. ' '' \
+  --set-string aegis-query-api.ingress.enabled=false
+
+# AC7, SAC3: runAsNonRoot in the library shows the kind, not the value. The
+# agent refuses it first, in its own guard (cases above).
+expect_fail "ingestor: runAsNonRoot as text is refused without the value" aegis-ingestor \
+  'podSecurityContext\.runAsNonRoot must be true or false, or left out \(it means true\), got string\. ' 'marker-bool-324' \
+  --set-string podSecurityContext.runAsNonRoot=marker-bool-324
+expect_fail "ingestor: runAsNonRoot as a map is refused without the value" aegis-ingestor \
+  'podSecurityContext\.runAsNonRoot must be true or false, or left out \(it means true\), got map\. ' 'marker-bool-324' \
+  --set-json 'podSecurityContext.runAsNonRoot={"k":"marker-bool-324"}'
+expect_fail "ingestor: runAsUser as text is refused without the value" aegis-ingestor \
+  'podSecurityContext\.runAsUser must be a non-negative integer up to 2147483647, got string\.' 'marker-bool-324' \
+  --set-string podSecurityContext.runAsUser=marker-bool-324
+expect_render "ingestor: runAsNonRoot true still renders" aegis-ingestor \
+  '^ +runAsNonRoot: true$' --set podSecurityContext.runAsNonRoot=true
+expect_render "ingestor: runAsNonRoot false still renders" aegis-ingestor \
+  '^ +runAsNonRoot: false$' --set podSecurityContext.runAsNonRoot=false --set podSecurityContext.runAsUser=1000
 
 if [ "${fails}" -gt 0 ]; then
   echo "${fails} render check(s) failed"

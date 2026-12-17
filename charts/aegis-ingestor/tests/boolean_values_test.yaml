@@ -168,3 +168,58 @@ tests:
     asserts:
       - notExists:
           path: spec.template.metadata.annotations["prometheus.io/scrape"]
+
+  # HU324: the chart's own booleans, in its call to aegis.booleanGuardsV2 on
+  # line 1 of deployment.yaml. serviceaccount.yaml renders first, but the
+  # library guard there checks only the five library booleans.
+  - it: refuses hpa.enabled as text
+    template: templates/deployment.yaml
+    set:
+      hpa.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^hpa\.enabled must be a boolean \(true or false\), got string\. '
+
+  - it: refuses pdb.enabled as a number
+    template: templates/deployment.yaml
+    set:
+      pdb.enabled: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: '^pdb\.enabled must be a boolean \(true or false\), got float64\. '
+
+  - it: refuses enrollment.enabled as a list
+    template: templates/deployment.yaml
+    set:
+      enrollment.enabled: [true]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^enrollment\.enabled must be a boolean \(true or false\), got slice\. '
+
+  - it: refuses rum as text, naming the level
+    template: templates/deployment.yaml
+    set:
+      rum: "off"
+    asserts:
+      - failedTemplate:
+          errorPattern: '^rum must be a map, got string\. It holds rum\.enabled \(true or false\)\. '
+
+  # HU324, AC7: the library shows the kind of runAsNonRoot, not the value.
+  - it: refuses runAsNonRoot as text without the value
+    template: templates/deployment.yaml
+    set:
+      podSecurityContext.runAsNonRoot: marker-bool-324
+    asserts:
+      - failedTemplate:
+          errorPattern: '^podSecurityContext\.runAsNonRoot must be true or false, or left out \(it means true\), got string\. '
+      - failedTemplate:
+          errorPattern: 'marker-bool-324'
+        not: true
+
+  - it: keeps hpa off with hpa.enabled false
+    template: templates/deployment.yaml
+    set:
+      hpa.enabled: false
+    asserts:
+      - exists:
+          path: spec.replicas

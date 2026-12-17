@@ -1,3 +1,14 @@
+{{- /* HU324: every boolean of values.yaml, kept equal to them by scripts/render-checks.sh. */ -}}
+{{- include "aegis.booleanGuardsV2" (dict "values" .Values "paths" (list
+  "containerSecurityContext.readOnlyRootFilesystem"
+  "hpa.enabled"
+  "ingress.enabled"
+  "ingress.tls.enabled"
+  "metrics.enabled"
+  "networkPolicy.allowDNS"
+  "networkPolicy.enabled"
+  "serviceAccount.create"
+)) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
