@@ -33,7 +33,7 @@
 
 ## Situação atual (medida em 2026-12-17)
 
-Render do `aegis-ingestor` na `main` (`fdd7141`), Helm 3.19.0. Contagens de charts sem o `aegis-agent`. O efeito na API ainda não foi medido num cluster; entra no AC6.
+Render do `aegis-ingestor` na `main` (`fdd7141`), Helm 3.19.0. Contagens de charts sem o `aegis-agent`. O efeito na API foi medido depois, num k3s local (AC6).
 
 | # | Campo (charts) | Valor | Render hoje | Efeito |
 |---|---|---|---|---|
