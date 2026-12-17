@@ -206,5 +206,6 @@
 ## Story History
 
 - **2026-12-17:** Gate 1 aprovado como Full Flow, com a direção de manter só o chart do agent, a `_library` e o RBAC de referência, e alinhar com o time antes do Gate 2.
+- **2026-12-17:** Gate 2 aprovado com Q1 (remover os 5 defines) e Q2 (os `.disabled` ficam fora). Q3 e Q4 aguardam o dev responsável pelos charts de serviço.
 - **2026-12-17:** levantamento corrigiu dois números do card: são 24 charts além do agent (não 23), e nenhum workflow que roda chama o deploy da DigitalOcean (a primeira versão do card dizia 10 repos).
 - **Antes:** HUs 290 a 324 endureceram os charts; as mudanças dos 24 charts ficam na tag `service-charts-final`.

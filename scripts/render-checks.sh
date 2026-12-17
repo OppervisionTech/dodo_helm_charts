@@ -124,6 +124,15 @@ expect_fail() {
 for chart in aegis-agent aegis-ingestor aegis-synthetics-browser; do
   helm dependency build --skip-refresh "charts/${chart}" >/dev/null
 done
+# A chart with only the library helpers that the agent uses, and none of the
+# agent's own guards: the paths those guards stop first are checked on it.
+PROBE="$(pwd)/tests/fixtures/library-probe"
+if [ -f "${PROBE}/Chart.yaml" ]; then
+  if [ ! -e "${PROBE}/Chart.lock" ]; then new_locks+=("${PROBE}/Chart.lock"); fi
+  helm dependency build --skip-refresh "${PROBE}" >/dev/null
+else
+  ko "library-probe: the fixture chart exists" "no ${PROBE}/Chart.yaml"
+fi
 
 UID0='runAsUser cannot be 0 in the non-privileged mode'
 CAPS='addCapabilities must be empty in the non-privileged mode'
@@ -842,24 +851,24 @@ for ep in "${ENDPOINTS[@]}"; do
   done
 done
 
-echo "--- aegis-ingestor: the shared helpers on a non-agent chart"
-expect_render "ingestor: defaults keep 65534" aegis-ingestor \
+echo "--- library-probe: the shared helpers on a chart without the agent's own guards"
+expect_render "probe: defaults keep 65534" "${PROBE}" \
   '^ +runAsUser: 65534$'
-expect_fail "ingestor: root needs runAsNonRoot false" aegis-ingestor \
+expect_fail "probe: root needs runAsNonRoot false" "${PROBE}" \
   'runAsUser is 0 but podSecurityContext\.runAsNonRoot is not false' 'reuse-values|privileged' \
   --set podSecurityContext.runAsUser=0
-expect_render "ingestor: root with runAsNonRoot false renders" aegis-ingestor \
+expect_render "probe: root with runAsNonRoot false renders" "${PROBE}" \
   '^ +runAsNonRoot: false$' \
   --set podSecurityContext.runAsUser=0 --set podSecurityContext.runAsNonRoot=false
-expect_fail "ingestor: a capability on a root container is refused" aegis-ingestor \
+expect_fail "probe: a capability on a root container is refused" "${PROBE}" \
   'addCapabilities must be empty when podSecurityContext\.runAsUser is 0' 'reuse-values|privileged' \
   --set podSecurityContext.runAsUser=0 --set podSecurityContext.runAsNonRoot=false \
   --set 'containerSecurityContext.addCapabilities={SYS_PTRACE}'
-expect_render "ingestor: a capability on a non-root container is kept" aegis-ingestor \
+expect_render "probe: a capability on a non-root container is kept" "${PROBE}" \
   '^ +- NET_BIND_SERVICE$' \
   --set podSecurityContext.runAsUser=1000 \
   --set 'containerSecurityContext.addCapabilities={NET_BIND_SERVICE}'
-expect_render "ingestor: a null runAsNonRoot from --set means true" aegis-ingestor \
+expect_render "probe: a null runAsNonRoot from --set means true" "${PROBE}" \
   '^ +runAsNonRoot: true$' \
   --set podSecurityContext.runAsNonRoot=null
 cat >"${tmp}/uid-neg-zero.yaml" <<'EOF'
@@ -874,10 +883,10 @@ containerSecurityContext:
   addCapabilities:
     - SYS_PTRACE
 EOF
-expect_fail "ingestor: uid -0.0 from a file needs runAsNonRoot false" aegis-ingestor \
+expect_fail "probe: uid -0.0 from a file needs runAsNonRoot false" "${PROBE}" \
   'runAsUser is 0 but podSecurityContext\.runAsNonRoot is not false' '' \
   -f "${tmp}/uid-neg-zero.yaml"
-expect_fail "ingestor: a capability on uid -0.0 from a file is refused" aegis-ingestor \
+expect_fail "probe: a capability on uid -0.0 from a file is refused" "${PROBE}" \
   'addCapabilities must be empty when podSecurityContext\.runAsUser is 0' '' \
   -f "${tmp}/uid-neg-zero-caps.yaml"
 
@@ -1309,69 +1318,63 @@ fi
 
 # AC2, AC3, SAC2: every chart that calls aegis.labels, and every boolean whose
 # parent map is in its values.yaml. networkPolicy only where the library policy is used.
-lib_charts=$(grep -lE 'include +"aegis\.labels"' charts/*/templates/*.yaml | cut -d/ -f2 | grep -vx aegis-agent | sort -u || true)
-if [ -z "${lib_charts}" ]; then
-  ko "library: charts that call aegis.labels" "none found"
-fi
-for chart in ${lib_charts}; do
-  if [ ! -e "charts/${chart}/Chart.lock" ]; then new_locks+=("charts/${chart}/Chart.lock"); fi
-  helm dependency build --skip-refresh "charts/${chart}" >/dev/null
+# The agent has its own checks (HU313); the probe has only the library's.
+for chart in "${PROBE}"; do
   checked=0
   for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
     parent=${path%%.*}
-    grep -q "^${parent}:" "charts/${chart}/values.yaml" || continue
-    # A chart with its own NetworkPolicy template has its own guard (HU318).
-    if [ "${parent}" = networkPolicy ] && ! in_list "${chart}" "${np_charts}"; then continue; fi
+    grep -q "^${parent}:" "${chart}/values.yaml" || continue
     re=${path//./\\.}
     checked=$((checked + 1))
-    expect_fail "${chart}: --set-string ${path}=false is refused" "${chart}" \
+    expect_fail "probe: --set-string ${path}=false is refused" "${chart}" \
       "${re} must be a boolean \\(true or false\\), got string\\. " '' \
       --set-string "${path}=false"
-    expect_fail "${chart}: --set ${path}=null is refused" "${chart}" \
+    expect_fail "probe: --set ${path}=null is refused" "${chart}" \
       "${re} is missing or null: set it to true or false" '' \
       --set "${path}=null"
   done
   if [ "${checked}" -eq 0 ]; then
-    expect_render "${chart}: renders without any of the maps" "${chart}" '^kind: '
+    ko "probe: the five booleans" "the probe values.yaml has none of the maps"
   fi
 done
 
 # AC3: a value left blank in a values file, as an operator writes it.
 printf 'networkPolicy:\n  enabled:\n' >"${tmp}/np-blank.yaml"
-expect_fail "ingestor: networkPolicy.enabled left blank is refused" aegis-ingestor \
+expect_fail "probe: networkPolicy.enabled left blank is refused" "${PROBE}" \
   'networkPolicy\.enabled is missing or null: set it to true or false' '' -f "${tmp}/np-blank.yaml"
 printf 'containerSecurityContext:\n  readOnlyRootFilesystem:\n' >"${tmp}/rofs-blank.yaml"
-expect_fail "ingestor: readOnlyRootFilesystem left blank is refused" aegis-ingestor \
+expect_fail "probe: readOnlyRootFilesystem left blank is refused" "${PROBE}" \
   'containerSecurityContext\.readOnlyRootFilesystem is missing or null: set it to true or false' '' -f "${tmp}/rofs-blank.yaml"
 # The key deleted: what --reuse-values from an older chart can do.
 printf 'serviceAccount:\n  create: null\n' >"${tmp}/sa-null.yaml"
-expect_fail "ingestor: serviceAccount.create null in a file is refused" aegis-ingestor \
+expect_fail "probe: serviceAccount.create null in a file is refused" "${PROBE}" \
   'serviceAccount\.create is missing or null: set it to true or false' '' -f "${tmp}/sa-null.yaml"
 
 # SAC1: a new line in readOnlyRootFilesystem adds no field to the securityContext.
 printf 'containerSecurityContext:\n  readOnlyRootFilesystem: "true\\n  privileged: true"\n' >"${tmp}/rofs-inject.yaml"
-expect_fail "ingestor: readOnlyRootFilesystem with a new line is refused" aegis-ingestor \
+expect_fail "probe: readOnlyRootFilesystem with a new line is refused" "${PROBE}" \
   'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got string\. ' 'privileged' \
   -f "${tmp}/rofs-inject.yaml"
 
 # AC2: numbers from --set (int64), lists and maps.
-expect_fail "ingestor: metrics.enabled=1 from --set is refused" aegis-ingestor \
+expect_fail "probe: metrics.enabled=1 from --set is refused" "${PROBE}" \
   'metrics\.enabled must be a boolean \(true or false\), got int64\. ' '' --set metrics.enabled=1
 # metrics: the chart templates read serviceAccount and networkPolicy before any
 # helper, and stop at a Go template error on a parent that is not a map.
-expect_fail "ingestor: a parent that is not a map is refused" aegis-ingestor \
+expect_fail "probe: a parent that is not a map is refused" "${PROBE}" \
   'metrics must be a map, got bool\. ' '' --set metrics=false
 
 # SAC3: no message shows the value.
 for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
-  expect_fail "ingestor: the message for ${path} does not show the value" aegis-ingestor \
+  expect_fail "probe: the message for ${path} does not show the value" "${PROBE}" \
     'must be a boolean' 'marker-bool-323' --set-string "${path}=marker-bool-323"
 done
-expect_fail "ingestor: the message for a parent does not show the value" aegis-ingestor \
+expect_fail "probe: the message for a parent does not show the value" "${PROBE}" \
   'metrics must be a map, got string\. ' 'marker-bool-323' --set-string metrics=marker-bool-323
 
 # D2: in a parent chart, an older copy of the library can replace
-# aegis.labels, without the guard. aegis.containerSecurityContext and
+# aegis.labels, without the guard. The child is the agent, as a client can
+# wrap it in a chart of its own. aegis.containerSecurityContext and
 # aegis.networkPolicy call the guard themselves, for text; nulls are below.
 # Go ignores a define with an empty body.
 mkdir -p "${tmp}/parent-labels/charts" "${tmp}/parent-labels/templates"
@@ -1381,35 +1384,35 @@ cat >"${tmp}/parent-labels/templates/_old.tpl" <<'EOF'
 app.kubernetes.io/name: old-library
 {{- end }}
 EOF
-cp -R charts/aegis-ingestor "${tmp}/parent-labels/charts/"
+cp -R charts/aegis-agent "${tmp}/parent-labels/charts/"
 expect_render "parent chart: the older aegis.labels is the one in use" "${tmp}/parent-labels" \
   'app\.kubernetes\.io/name: old-library'
 expect_fail "parent chart: readOnlyRootFilesystem as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
   'containerSecurityContext\.readOnlyRootFilesystem must be a boolean' '' \
-  --set-string aegis-ingestor.containerSecurityContext.readOnlyRootFilesystem=false
+  --set-string aegis-agent.containerSecurityContext.readOnlyRootFilesystem=false
 expect_fail "parent chart: allowDNS as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
   'networkPolicy\.allowDNS must be a boolean' '' \
-  --set-string aegis-ingestor.networkPolicy.allowDNS=false
+  --set-string aegis-agent.networkPolicy.allowDNS=false
 expect_fail "parent chart: networkPolicy.enabled as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
   'networkPolicy\.enabled must be a boolean' '' \
-  --set-string aegis-ingestor.networkPolicy.enabled=false
+  --set-string aegis-agent.networkPolicy.enabled=false
 # HU323 left these three as residual risks: with an older aegis.labels, the
 # chart templates skip the resource before any library helper runs. The
-# chart's own call to aegis.booleanGuardsV2 (HU324) refuses them.
+# agent's own guard (HU313) refuses them, in its own words.
 expect_fail "parent chart: metrics.enabled as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
-  'metrics\.enabled must be a boolean \(true or false\), got string\. ' '' \
-  --set-string aegis-ingestor.metrics.enabled=false
+  'metrics\.enabled must be a boolean \(true or false\), got "false" \(string\)\. ' '' \
+  --set-string aegis-agent.metrics.enabled=false
 expect_fail "parent chart: a null networkPolicy.enabled is refused with an older aegis.labels" "${tmp}/parent-labels" \
   'networkPolicy\.enabled is missing or null: set it to true or false' '' \
-  --set aegis-ingestor.networkPolicy.enabled=null
+  --set aegis-agent.networkPolicy.enabled=null
 expect_fail "parent chart: a null serviceAccount.create is refused with an older aegis.labels" "${tmp}/parent-labels" \
   'serviceAccount\.create is missing or null: set it to true or false' '' \
-  --set aegis-ingestor.serviceAccount.create=null
+  --set aegis-agent.serviceAccount.create=null
 
 # AC4: true and false are accepted.
 for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
   for v in true false; do
-    expect_render "ingestor: --set ${path}=${v} renders" aegis-ingestor '^kind: Deployment$' --set "${path}=${v}"
+    expect_render "probe: --set ${path}=${v} renders" "${PROBE}" '^kind: Deployment$' --set "${path}=${v}"
   done
 done
 
@@ -1847,18 +1850,18 @@ expect_fail "parent chart (older library): the sibling refuses its ingress.enabl
 
 # AC7, SAC3: runAsNonRoot in the library shows the kind, not the value. The
 # agent refuses it first, in its own guard (cases above).
-expect_fail "ingestor: runAsNonRoot as text is refused without the value" aegis-ingestor \
+expect_fail "probe: runAsNonRoot as text is refused without the value" "${PROBE}" \
   'podSecurityContext\.runAsNonRoot must be true or false, or left out \(it means true\), got string\. ' 'marker-bool-324' \
   --set-string podSecurityContext.runAsNonRoot=marker-bool-324
-expect_fail "ingestor: runAsNonRoot as a map is refused without the value" aegis-ingestor \
+expect_fail "probe: runAsNonRoot as a map is refused without the value" "${PROBE}" \
   'podSecurityContext\.runAsNonRoot must be true or false, or left out \(it means true\), got map\. ' 'marker-bool-324' \
   --set-json 'podSecurityContext.runAsNonRoot={"k":"marker-bool-324"}'
-expect_fail "ingestor: runAsUser as text is refused without the value" aegis-ingestor \
+expect_fail "probe: runAsUser as text is refused without the value" "${PROBE}" \
   'podSecurityContext\.runAsUser must be a non-negative integer up to 2147483647, got string\.' 'marker-bool-324' \
   --set-string podSecurityContext.runAsUser=marker-bool-324
-expect_render "ingestor: runAsNonRoot true still renders" aegis-ingestor \
+expect_render "probe: runAsNonRoot true still renders" "${PROBE}" \
   '^ +runAsNonRoot: true$' --set podSecurityContext.runAsNonRoot=true
-expect_render "ingestor: runAsNonRoot false still renders" aegis-ingestor \
+expect_render "probe: runAsNonRoot false still renders" "${PROBE}" \
   '^ +runAsNonRoot: false$' --set podSecurityContext.runAsNonRoot=false --set podSecurityContext.runAsUser=1000
 
 if [ "${fails}" -gt 0 ]; then
