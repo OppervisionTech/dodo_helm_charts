@@ -1332,6 +1332,32 @@ done
 expect_fail "ingestor: the message for a parent does not show the value" aegis-ingestor \
   'metrics must be a map, got string\. ' 'marker-bool-323' --set-string metrics=marker-bool-323
 
+# D2: in a parent chart, an older copy of the library can replace
+# aegis.labels, without the guard. The helpers that write the security
+# fields call the guard themselves. Go ignores a define with an empty body.
+mkdir -p "${tmp}/parent-labels/charts" "${tmp}/parent-labels/templates"
+printf 'apiVersion: v2\nname: parent-labels\nversion: 0.0.1\n' >"${tmp}/parent-labels/Chart.yaml"
+cat >"${tmp}/parent-labels/templates/_old.tpl" <<'EOF'
+{{- define "aegis.labels" -}}
+app.kubernetes.io/name: old-library
+{{- end }}
+EOF
+cp -R charts/aegis-ingestor "${tmp}/parent-labels/charts/"
+expect_render "parent chart: the older aegis.labels is the one in use" "${tmp}/parent-labels" \
+  'app\.kubernetes\.io/name: old-library'
+expect_fail "parent chart: readOnlyRootFilesystem as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'containerSecurityContext\.readOnlyRootFilesystem must be a boolean' '' \
+  --set-string aegis-ingestor.containerSecurityContext.readOnlyRootFilesystem=false
+expect_fail "parent chart: allowDNS as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'networkPolicy\.allowDNS must be a boolean' '' \
+  --set-string aegis-ingestor.networkPolicy.allowDNS=false
+expect_fail "parent chart: networkPolicy.enabled as text is refused with an older aegis.labels" "${tmp}/parent-labels" \
+  'networkPolicy\.enabled must be a boolean' '' \
+  --set-string aegis-ingestor.networkPolicy.enabled=false
+# Residual risk: metrics.enabled is checked only in aegis.labels.
+expect_render "parent chart: metrics.enabled is checked only in aegis.labels" "${tmp}/parent-labels" \
+  '^kind: Deployment$' --set-string aegis-ingestor.metrics.enabled=false
+
 # AC4: true and false are accepted.
 for path in containerSecurityContext.readOnlyRootFilesystem networkPolicy.enabled serviceAccount.create metrics.enabled networkPolicy.allowDNS; do
   for v in true false; do
