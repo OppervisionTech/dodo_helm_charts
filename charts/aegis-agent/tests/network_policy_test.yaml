@@ -100,6 +100,39 @@ tests:
       - failedTemplate:
           errorPattern: '^networkPolicy\.egress\[0\]\.to\[0\] has the unknown key "podSelecter"'
 
+  # HU320: a label that is not text. The null label and the YAML merge key,
+  # which helm-unittest changes before the render, are in render-checks.sh.
+  - it: refuses a label that is a number
+    set:
+      networkPolicy.ingress: [{from: [{podSelector: {matchLabels: {app: x, tier: 1}}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.ingress\[0\]\.from\[0\]\.podSelector\.matchLabels has a label that is not text, got float64'
+  - it: refuses a label that is a map
+    set:
+      networkPolicy.egress: [{to: [{namespaceSelector: {matchLabels: {app: {a: b}}}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: '^networkPolicy\.egress\[0\]\.to\[0\]\.namespaceSelector\.matchLabels has a label that is not text, got map'
+  - it: keeps labels that are text, also when they look like something else
+    set:
+      networkPolicy.ingress: &textLabels
+        - from:
+            - podSelector: {matchLabels: {app: x, empty: "", number: "1", bool: "true", nothing: "null"}}
+              namespaceSelector: {matchLabels: {team: a}}
+      networkPolicy.allowDNS: false
+      networkPolicy.egress: &textLabelsTo
+        - to:
+            - podSelector: {matchLabels: {app: x, empty: "", number: "1", bool: "true", nothing: "null"}}
+              namespaceSelector: {matchLabels: {team: a}}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value: *textLabels
+      - equal:
+          path: spec.egress
+          value: *textLabelsTo
+
   # AC4
   - it: refuses ingress as a map
     set:

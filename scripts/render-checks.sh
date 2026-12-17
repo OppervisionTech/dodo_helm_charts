@@ -20,6 +20,7 @@
 #   --set, and the SAC1 matrix of endpoints against Secret combinations.
 # - NetworkPolicy rules (HU316): nulls, --set by position in a list, the keys
 #   that Kubernetes would drop, and every chart that uses the library helper.
+# - Labels without a value in a NetworkPolicy selector (HU320).
 # - aegis-synthetics-browser (HU318): values that would open the network of the
 #   browser or turn on private targets.
 #
@@ -926,6 +927,22 @@ for dir in egress ingress; do
     np_refused "empty matchLabels in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabels\":{}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchLabels is null or empty"
     np_refused "${sel} that is text" "${dir}" "[{\"${peer}\":[{\"${sel}\":\"marker-label\"}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel} must be a map with the keys matchLabels, matchExpressions, got string"
     np_refused "matchExpressions that is text in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchExpressions\":\"marker-label\"}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchExpressions must be a list, got string"
+    # HU320: a label without a value disappears on some upgrades, and the YAML
+    # merge key always does. The selector then matches more pods, or all.
+    np_label() { # np_label <name> <JSON of matchLabels> <regex after matchLabels>
+      np_refused "$1 in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchLabels\":$2}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchLabels$3"
+    }
+    np_label "null label" '{"app":null}' ' has a label that is not text, got null'
+    np_label "null label after a valid one" '{"app":"marker-label","tier":null}' ' has a label that is not text, got null'
+    np_label "null label before a valid one" '{"app":null,"tier":"marker-label"}' ' has a label that is not text, got null'
+    np_label "merge key {}" '{"<<":{}}' ' has a label that is not text, got map'
+    np_label "merge key []" '{"<<":[]}' ' has a label that is not text, got slice'
+    np_label "merge key [{}]" '{"<<":[{}]}' ' has a label that is not text, got slice'
+    np_label "merge key next to a valid label" '{"<<":{"marker-label":"x"},"app":"x"}' ' has a label that is not text, got map'
+    np_label "label that is a number" '{"marker-label":1}' ' has a label that is not text, got float64'
+    np_label "label that is true" '{"app":true}' ' has a label that is not text, got bool'
+    np_label "matchLabels that is a list" '["marker-label"]' ' must be a map, got slice'
+    np_label "matchLabels that is text" '"marker-label"' ' must be a map, got string'
     np_expr() { # np_expr <name> <JSON of the expression> <regex after matchExpressions[0]>
       np_refused "$1 in ${sel}" "${dir}" "[{\"${peer}\":[{\"${sel}\":{\"matchExpressions\":[$2]}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.${sel}\\.matchExpressions\\[0\\]$3"
     }
@@ -934,6 +951,18 @@ for dir in egress ingress; do
     np_expr "null expression" 'null' ' is null or empty'
     np_expr "expression without operator" '{"key":"marker-label"}' ' has no operator'
   done
+  np_refused "null label in the second peer" "${dir}" "[{\"${peer}\":[${P},{\"podSelector\":{\"matchLabels\":{\"app\":null}}}]}]" "\\[0\\]\\.${peer}\\[1\\]\\.podSelector\\.matchLabels has a label that is not text, got null"
+  # Second rule, second peer, two selectors, matchExpressions and ports: the
+  # label is checked wherever it is.
+  np_refused "null label in a full second rule" "${dir}" "[{\"ports\":[{\"port\":9090}]},{\"${peer}\":[${P},{\"podSelector\":{\"matchLabels\":{\"app\":\"x\"}},\"namespaceSelector\":{\"matchLabels\":{\"team\":null},\"matchExpressions\":[{\"key\":\"tier\",\"operator\":\"Exists\"}]}}],\"ports\":[{\"port\":9090}]}]" "\\[1\\]\\.${peer}\\[1\\]\\.namespaceSelector\\.matchLabels has a label that is not text, got null"
+  expect_fail "networkPolicy.${dir}: number label from --set" aegis-agent \
+    "networkPolicy\\.${dir}\\[0\\]\\.${peer}\\[0\\]\\.podSelector\\.matchLabels has a label that is not text, got int64" '' \
+    --set "networkPolicy.${dir}[0].${peer}[0].podSelector.matchLabels.app=1"
+  expect_fail "networkPolicy.${dir}: null label from --set" aegis-agent \
+    "networkPolicy\\.${dir}\\[0\\]\\.${peer}\\[0\\]\\.podSelector\\.matchLabels (has a label that is not text, got null|is null or empty)" '' \
+    --set "networkPolicy.${dir}[0].${peer}[0].podSelector.matchLabels.app=null"
+  expect_render "networkPolicy.${dir}: an empty text is a valid label" aegis-agent '^ +app: ""$' \
+    --set-json "networkPolicy.${dir}=[{\"${peer}\":[{\"podSelector\":{\"matchLabels\":{\"app\":\"\"}}}]}]"
   np_refused "null podSelector next to a namespaceSelector" "${dir}" "[{\"${peer}\":[{\"podSelector\":null,\"namespaceSelector\":{\"matchLabels\":{\"a\":\"b\"}}}]}]" "\\[0\\]\\.${peer}\\[0\\]\\.podSelector is null or empty"
   np_refused "endport for endPort" "${dir}" '[{"ports":[{"port":1000,"endport":1010}]}]' '\[0\]\.ports\[0\] has the unknown key "endport"'
 
@@ -991,6 +1020,18 @@ cp -R charts/aegis-agent "${tmp}/parent/charts/"
 expect_render "parent chart: the older helper is the one in use" "${tmp}/parent" '^egress:$'
 expect_fail "parent chart: a null rule is refused with an older library" "${tmp}/parent" \
   'networkPolicy\.egress\[0\] is null or empty' '' --set-json 'aegis-agent.networkPolicy.egress=[null]'
+# The library of 0.8.0 has a guard, without the label check (HU320). Its names
+# must not replace the ones in use, so the names change when the rules change.
+# These two let everything pass. Go ignores a define with an empty body.
+cat >"${tmp}/parent/templates/_old_guards.tpl" <<'EOF'
+{{- define "aegis.networkPolicyGuards" -}}{{- $old := "guards" -}}{{- end }}
+{{- define "aegis.networkPolicyMap" -}}{{- $old := "map" -}}{{- end }}
+EOF
+expect_fail "parent chart: a null label is refused with the library of 0.8.0" "${tmp}/parent" \
+  'networkPolicy\.ingress\[0\]\.from\[0\]\.podSelector\.matchLabels has a label that is not text, got null' '' \
+  --set-json 'aegis-agent.networkPolicy.ingress=[{"from":[{"podSelector":{"matchLabels":{"app":null}}}]}]'
+expect_fail "parent chart: an empty rule is refused with the library of 0.8.0" "${tmp}/parent" \
+  'networkPolicy\.egress\[0\] is null or empty' '' --set-json 'aegis-agent.networkPolicy.egress=[{}]'
 
 # AC6: every chart that uses the library helper, read from the templates. A
 # chart with networkPolicy in its values has to be in the list, except the one
