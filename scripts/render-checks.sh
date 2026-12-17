@@ -1749,6 +1749,22 @@ else
   ko "CI: a call inside an if on text is caught" "exit ${rc}"
 fi
 
+# The same if, opened on the line of the call: nothing comes before that line,
+# so the line itself has to start with the call.
+cp -R charts/aegis-redis "${tmp}/v2/text-if-same-line"
+awk '
+  /include "aegis\.booleanGuardsV2"/ { sub(/^/, "{{- if .Values.image.repository }}"); on = 1 }
+  on && /\)\)/ { sub(/$/, "{{- end }}"); on = 0 }
+  { print }
+' charts/aegis-redis/templates/statefulset.yaml >"${tmp}/v2/text-if-same-line/templates/statefulset.yaml"
+rc=0
+guard_list_matches "${tmp}/v2/text-if-same-line" || rc=$?
+if [ "${rc}" = 3 ]; then
+  ok "CI: an if opened on the line of the call is caught"
+else
+  ko "CI: an if opened on the line of the call is caught" "exit ${rc}"
+fi
+
 # AC2, SAC1: the values that go into the manifest as they are, by file, and
 # the other kinds, in one chart of each group.
 printf 'plugins:\n  corsApi:\n    credentials: "true\\n    origins: [\\"*\\"]"\n' >"${tmp}/cors-inject.yaml"
