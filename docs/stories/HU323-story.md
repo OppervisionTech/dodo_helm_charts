@@ -37,7 +37,7 @@ Render do `aegis-ingestor` na `main` (`fdd7141`), Helm 3.19.0. Contagens de char
 
 | # | Campo (charts) | Valor | Render hoje | Efeito |
 |---|---|---|---|---|
-| B1 | `containerSecurityContext.readOnlyRootFilesystem` (18) | texto com quebra de linha, `"true\n  privileged: true"` | **Sai `privileged: true` no securityContext do container** | Injeção de campos. A API aceita `privileged` (a medir no AC6) |
+| B1 | `containerSecurityContext.readOnlyRootFilesystem` (18) | texto com quebra de linha | **O texto vira campos novos no securityContext do container** | Injeção. Medido no AC6: a API grava `seccompProfile: Unconfined` e `appArmorProfile: Unconfined`, que tiram o isolamento de kernel. Recusa `privileged: true`, porque a `_library` grava `allowPrivilegeEscalation: false`, e `procMount: Unmasked`. Grava `runAsUser: 0`, mas o kubelet não inicia o container, porque `runAsNonRoot` segue `true` |
 | B2 | idem | em branco ou nulo | `readOnlyRootFilesystem:` vazio | O padrão da API é `false`: raiz gravável |
 | B3 | idem | texto `"yes"` | `readOnlyRootFilesystem: yes` | O parser YAML 1.1 lê `yes` como `true`. Sem efeito, mas passa sem conferência |
 | B4 | `networkPolicy.allowDNS` (21) | texto `"false"` | **A regra de DNS fica** | Porta 53 TCP e UDP liberada para qualquer destino |
@@ -73,7 +73,7 @@ Render do `aegis-ingestor` na `main` (`fdd7141`), Helm 3.19.0. Contagens de char
 
 | # | Ameaça | Cenário | Risco | Mitigação |
 |---|--------|---------|-------|-----------|
-| T1 | Elevation of Privilege | Um texto com quebra de linha em `readOnlyRootFilesystem` acrescenta `privileged: true` ou outra chave ao securityContext do container (B1) | **Alto**, mas exige escrita nos values, que hoje vêm do repo | D1, D4, SAC1 |
+| T1 | Elevation of Privilege | Um texto com quebra de linha em `readOnlyRootFilesystem` acrescenta campos ao securityContext do container; a API aceita tirar o seccomp e o AppArmor (B1). `privileged: true` a API recusa | **Alto**, mas exige escrita nos values, que hoje vêm do repo | D1, D4, SAC1 |
 | T2 | Tampering (container gravável) | O valor em branco deixa a raiz do container gravável sem aviso (B2) | Médio | D1, SAC2 |
 | T3 | Information Disclosure (saída por DNS) | `allowDNS: "false"` mantém a porta 53 aberta para qualquer destino, um caminho de exfiltração (B4) | Médio | D1, SAC2 |
 | T4 | Information Disclosure e DoS (rede aberta) | `networkPolicy.enabled` em branco remove a NetworkPolicy (B5) | Médio | D1, D2, SAC2 |
@@ -121,6 +121,17 @@ Render do `aegis-ingestor` na `main` (`fdd7141`), Helm 3.19.0. Contagens de char
 - **QUANDO** aplico B1 e B2 com a `main`
 - **ENTÃO** registro o que a API grava (`privileged`, `readOnlyRootFilesystem`);
 - **E** com a branch, a instalação e o upgrade são recusados, e a revisão do release e os objetos ficam iguais.
+
+**Resultado (2026-12-17, k3s v1.37.3 local, chart `aegis-ingestor`, sem hooks porque o job de migração esperaria uma imagem que o k3s não tem):**
+- **`main` (`fdd7141`):**
+  - B1: o texto injetado chega à API. Ela grava `seccompProfile: Unconfined`, `appArmorProfile: Unconfined` e `runAsUser: 0`, e recusa `privileged: true` e `procMount: Unmasked`.
+  - B2: a API grava o securityContext sem `readOnlyRootFilesystem`, ou seja, raiz gravável.
+  - B4: a política mantém a regra de DNS.
+  - B5: a NetworkPolicy é apagada.
+  - B7: o Deployment passa a usar a ServiceAccount `default`.
+- **Branch, instalação nova:** B1, B2, B4, B5 e B7 recusados, com a mensagem da guarda e nenhum objeto criado.
+- **Branch, upgrade a partir do padrão:** os cinco recusados; a revisão do release e o `resourceVersion` do Deployment, da NetworkPolicy e da ServiceAccount ficam iguais, e o estado depois das recusas é o do padrão.
+- **Release da `main` corrigido com a branch:** o mesmo arquivo B1 é recusado; com os values do chart, o securityContext, a NetworkPolicy com DNS e a ServiceAccount própria voltam.
 
 ---
 
@@ -185,3 +196,4 @@ Nenhum outro arquivo muda.
   - **B4:** a seção HU318 passou a receber a mensagem da `_library`; agora explicado no script e na lista de arquivos.
   - **B6:** a mensagem de nulo não descrevia o `readOnlyRootFilesystem`, e a de mapa não trazia o comando de correção. Corrigidas.
   - Os demais, menores, foram corrigidos ou registrados.
+- **2026-12-17, AC6:** passou. Corrigiu a story: a API recusa o `privileged: true` injetado, mas aceita tirar o seccomp e o AppArmor.
