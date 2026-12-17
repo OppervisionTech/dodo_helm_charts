@@ -1530,6 +1530,7 @@ probe_rejects "probe: a boolean under a key with a dot" \
 # and 3 when anything but the HU324 comment, or the own guard of the
 # aegis-synthetics-browser (HU318), comes before it in its file: an if around
 # the call on a value that is not in the list would pass every other check.
+# The line of the call has to start with it, so the if cannot open there.
 guard_paths() {
   local files count
   files=$(grep -l 'include "aegis\.booleanGuardsV2"' "$1"/templates/*.yaml 2>/dev/null || true)
@@ -1538,7 +1539,7 @@ guard_paths() {
   if [ "${count}" != 1 ]; then return 2; fi
   # shellcheck disable=SC2086 # one path per word, as above
   if ! awk '
-    /include "aegis\.booleanGuardsV2"/ { exit 0 }
+    /^\{\{- include "aegis\.booleanGuardsV2" \(dict "values" \.Values "paths" \(list$/ { exit 0 }
     /^\{\{- \/\* HU324: .* \*\/ -\}\}$/ { next }
     /^\{\{- include "aegis-synthetics-browser\.guards" \. \}\}$/ { next }
     { exit 1 }
