@@ -1,0 +1,13 @@
+apiVersion: v2
+name: library-probe
+description: >-
+  Test fixture for scripts/render-checks.sh, never installed or published. It
+  calls the library helpers that aegis-agent uses, without the agent's own
+  guards, so the paths those guards stop first are still checked (HU325).
+type: application
+version: 0.0.0
+appVersion: "0.0.0"
+dependencies:
+  - name: aegis-library
+    version: "0.1.0"
+    repository: "file://../../../charts/_library"

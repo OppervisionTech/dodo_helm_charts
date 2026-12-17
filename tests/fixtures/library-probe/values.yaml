@@ -1,0 +1,59 @@
+# The values that the library helpers read, with the defaults the service
+# charts had (HU293, HU323, HU324). No value here is a secret.
+nameOverride: ""
+fullnameOverride: ""
+component: probe
+gitSha: ""
+image:
+  repository: registry.example.com/library-probe
+  tag: "0.0.0"
+  pullPolicy: IfNotPresent
+resources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+health:
+  type: http
+  liveness:
+    path: /healthz
+    port: 8080
+    initialDelay: 10
+    period: 20
+    timeout: 5
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    port: 8080
+    initialDelay: 5
+    period: 10
+    timeout: 3
+    failureThreshold: 3
+podSecurityContext:
+  runAsUser: 65534
+  runAsGroup: 65534
+  fsGroup: 65534
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+networkPolicy:
+  enabled: true
+  allowDNS: true
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 5432
+metrics:
+  enabled: true
+  port: 9090
+  path: /metrics
+extraAnnotations: {}
