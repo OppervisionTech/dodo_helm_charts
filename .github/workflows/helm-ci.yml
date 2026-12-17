@@ -30,6 +30,7 @@ jobs:
               - 'tests/**'
               - '.github/workflows/**'
               - '.yamllint.yml'
+              - 'Makefile'
 
   yaml-lint:
     runs-on: ubuntu-latest
@@ -115,6 +116,12 @@ jobs:
               helm unittest "$chart"
             fi
           done
+      # The library helpers the agent uses, on a chart without the agent's
+      # own guards (HU325).
+      - name: Run library unit tests
+        run: |
+          helm dependency build --skip-refresh tests/fixtures/library-probe
+          helm unittest tests/fixtures/library-probe
       # helm-unittest gives numbers only as float64 and drops null keys; this
       # renders with the real Helm, --set (int64) and --set ...=null (HU293).
       - name: Render checks
@@ -144,9 +151,9 @@ jobs:
               fi
               echo "--- Scanning $name ---"
               helm dependency build "$chart" 2>/dev/null || true
-              helm template "$name" "$chart" > /tmp/rendered.yaml 2>/dev/null || true
-              if [ -s /tmp/rendered.yaml ]; then
-                kubesec scan /tmp/rendered.yaml || echo "WARNING: kubesec found issues in $name"
-              fi
+              # A chart that doesn't render fails the job; kubesec findings
+              # are only reported.
+              helm template "$name" "$chart" > /tmp/rendered.yaml
+              kubesec scan /tmp/rendered.yaml || echo "WARNING: kubesec found issues in $name"
             fi
           done

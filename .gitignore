@@ -2,6 +2,9 @@
 *.tgz
 charts/*/charts/
 charts/**/tmpcharts/
+# Dependencies the library probe builds for its tests
+tests/fixtures/*/charts/
+tests/fixtures/*/Chart.lock
 
 # IDE
 .idea/
