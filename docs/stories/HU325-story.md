@@ -213,7 +213,7 @@
   - Para onde foram as checagens: as do `render-checks.sh` que usavam o ingestor foram para o probe; os casos de library da suíte helm-unittest do ingestor (HUs 323 e 324: guardas de booleano, ServiceAccount com `create: false`, scrape com `metrics.enabled: false`, `runAsNonRoot` em texto) foram para `tests/fixtures/library-probe/tests/library_test.yaml`; os casos só do ingestor (HPA, PDB, enrollment, RUM) e as checagens de synthetics (HU318) e da V2 (HU324) saíram com os charts.
   - Na primeira rodada, a mutação que tira a chamada do `booleanV1` em `aegis.containerSecurityContext` sobreviveu: ver Story History.
 - **AC5:** nenhum dos 24 nomes nos arquivos que ficam, fora os nomes de host nas checagens de TLS do agent e um comentário no fixture `charts/aegis-agent/tests/values/chart-0.5.0-values-staging.yaml`. Mexer nele mudaria `charts/aegis-agent/` e publicaria uma versão do chart.
-- **AC6:** a tag `service-charts-final` (local até o Gate 3) aponta para `acc2381`. Os 23 charts com dependência só local renderizam a partir dela. O `aegis-falco` depende do chart oficial do Falco, que exigiria download; não foi renderizado.
+- **AC6:** a tag `service-charts-final` aponta para `acc2381`. Os 23 charts com dependência só local renderizam a partir dela. O `aegis-falco` depende do chart oficial do Falco, que exigiria download; não foi renderizado.
 - **AC7:**
   - Os objetos do RBAC são iguais pelo `yq` (Namespace, ServiceAccount, ClusterRole, ClusterRoleBinding).
   - O teste do link no dashboard (`ac73b53`) e a mudança (`c6228ff`) ainda não rodaram: falta `node_modules` da `develop` (ver Q5).
@@ -221,12 +221,13 @@
 - **AC8:** `kustomize build` idêntico nos 20 apps de `clusters/staging/apps`; `make validate` do `dodo_gitops` ok.
 - **AC4:** o `security-scan` deixou de engolir erro de render (`|| true`): um chart que não renderiza falha o job. Os achados do kubesec continuam só como aviso, como antes.
 - **AC9:** a varredura das branches `develop` e `staging` dos 49 repos (Situação atual) não achou chamada. Repito antes do merge do `dodo_devops_templates`.
-- **Commits nos outros repos** (locais, sem push):
-  - `dodo_dashboard` `ac73b53`, `c6228ff`;
-  - `dodo_gitops` `aa1f038`;
-  - `dodo_devops_templates` `bd744d5`, `ff4c701`;
-  - `dodo_product` `6b4eafb` (rebase na `develop`);
-  - `dodo_wiki` `eec182d`, `3bda471`.
+- **PRs** (Gate 3 aprovado em 2026-12-17; tag `service-charts-final` no GitHub):
+  - `dodo_helm_charts` #86 (este repo);
+  - `dodo_dashboard` #183 (`ac73b53`, `c6228ff`), depois do #86;
+  - `dodo_gitops` #98 (`af8882a`);
+  - `dodo_devops_templates` #8 (`bd744d5`, `ff4c701`);
+  - `dodo_product` #2 (`6b4eafb`);
+  - `dodo_wiki` #2 (`eec182d`, `3bda471`, `dce4601`).
 
 ## Perguntas para o Gate 2
 
