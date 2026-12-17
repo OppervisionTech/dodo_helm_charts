@@ -21,12 +21,9 @@ lint-all: ## Lint all charts
 	if [ $$failed -eq 1 ]; then echo "FAILED: Some charts have lint errors"; exit 1; fi
 	@echo "All charts passed lint."
 
-template: ## Render templates for a specific chart (usage: make template CHART=aegis-agent ENV=dev)
-	@if [ -z "$(CHART)" ]; then echo "Usage: make template CHART=<chart-name> [ENV=dev|qa|prod]"; exit 1; fi
+template: ## Render templates for a specific chart (usage: make template CHART=aegis-agent ENV=staging)
+	@if [ -z "$(CHART)" ]; then echo "Usage: make template CHART=<chart-name> [ENV=staging|prod]"; exit 1; fi
 	@VALUES_ARGS=""; \
-	if [ -n "$(ENV)" ] && [ -f "values/values-$(ENV).yaml" ]; then \
-		VALUES_ARGS="$$VALUES_ARGS -f values/values-$(ENV).yaml"; \
-	fi; \
 	if [ -n "$(ENV)" ] && [ -f "$(CHARTS_DIR)/$(CHART)/values-$(ENV).yaml" ]; then \
 		VALUES_ARGS="$$VALUES_ARGS -f $(CHARTS_DIR)/$(CHART)/values-$(ENV).yaml"; \
 	fi; \
@@ -71,9 +68,9 @@ test: ## Run helm-unittest for all charts
 
 yamllint: ## Run yamllint on all YAML files
 	@echo "Running yamllint..."
-	yamllint -c .yamllint.yml charts/ values/
+	yamllint -c .yamllint.yml charts/ remediation/ tests/fixtures/
 
-deps: ## Build helm dependencies for all charts (usage: make deps or make deps CHART=aegis-kong)
+deps: ## Build helm dependencies for all charts (usage: make deps or make deps CHART=aegis-agent)
 	@if [ -n "$(CHART)" ]; then \
 		echo "Building dependencies for $(CHART)..."; \
 		helm dependency build $(CHARTS_DIR)/$(CHART); \
@@ -84,16 +81,3 @@ deps: ## Build helm dependencies for all charts (usage: make deps or make deps C
 			helm dependency build $$chart 2>/dev/null || true; \
 		done; \
 	fi
-
-cert-manager-install: ## Instala cert-manager no cluster (pré-requisito para aegis-cert-manager)
-	helm repo add jetstack https://charts.jetstack.io
-	helm repo update
-	helm upgrade --install cert-manager jetstack/cert-manager \
-		--namespace cert-manager \
-		--create-namespace \
-		--set installCRDs=true \
-		--version v1.14.0
-
-kong-repo-add: ## Adiciona repositório oficial do Kong para o subchart KIC
-	helm repo add kong https://charts.konghq.com
-	helm repo update

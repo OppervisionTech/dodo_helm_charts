@@ -1,8 +1,8 @@
 name: Helm Publish (OCI)
 
 on:
-  # Only the public agent chart publishes on merge; the SaaS charts stay
-  # private and are published by hand (workflow_dispatch) if ever needed.
+  # The agent chart publishes on every merge that changes it; by hand
+  # (workflow_dispatch) when a release has to be published again.
   push:
     branches: [main]
     paths: ["charts/aegis-agent/**"]
