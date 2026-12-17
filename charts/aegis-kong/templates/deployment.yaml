@@ -1,5 +1,0 @@
-{{/*
-Deployment removido na v0.2.0.
-O gateway Kong e o controller são gerenciados pelo subchart `kic` (kong/ingress).
-Configurações de réplicas, recursos e imagem estão em values.yaml sob kic.gateway.
-*/}}

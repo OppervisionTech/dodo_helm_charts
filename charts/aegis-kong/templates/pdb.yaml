@@ -1,4 +1,0 @@
-{{/*
-PDB removido na v0.2.0.
-PodDisruptionBudget gerenciado pelo subchart `kic` (kong/ingress).
-*/}}

@@ -1,6 +1,0 @@
-{{/*
-ConfigMap removido na v0.2.0.
-O Kong Ingress Controller (KIC) usa recursos nativos do Kubernetes
-(Ingress, KongPlugin, KongConsumer) em vez de configuração declarativa.
-As rotas agora estão em templates/ingress-api.yaml.
-*/}}
