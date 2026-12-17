@@ -64,7 +64,7 @@ Render do `aegis-ingestor` na `main` (`fdd7141`), Helm 3.19.0. Contagens de char
 | D3 | **Um campo só é exigido quando o mapa pai existe nos values.** `networkPolicy.allowDNS` só é exigido dentro do `aegis.networkPolicy` | Charts que não usam o helper não têm o mapa (`aegis-kong`). O `aegis-synthetics-browser` tem `networkPolicy` próprio, sem `allowDNS` |
 | D4 | **Mensagem com caminho e tipo, nunca o valor.** Explica a correção, incluindo `--reset-then-reuse-values` para releases existentes | O valor pode ser o texto injetado. Mesmo critério da HU320 |
 | D5 | **Nome com versão (`V1`)**, com o comentário "WHEN THE RULES CHANGE, CHANGE THE NAMES" | Regra da HU320 para nomes globais de template |
-| D6 | **Checagem no `scripts/render-checks.sh`** (já roda na CI): todo caminho `.Values` lido em condição por um `define` da `_library` precisa estar na lista da guarda ou numa lista de valores que não são booleanos. `readOnlyRootFilesystem`, que é impresso e não testado, entra na lista à mão | Reaproveita o `cond-paths.awk` da HU313, com todos os `define` da `_library` como raiz |
+| D6 | **Checagem no `scripts/render-checks.sh`** (já roda na CI): todo caminho `.Values` lido em qualquer template da `_library`, fora de comentários, precisa estar na guarda ou numa lista de valores que não são booleanos, e `.Values` lido inteiro (index, dig, variável) é recusado, salvo na chamada da guarda. A lista de valores que não são booleanos não pode ter entrada que a `_library` não lê | O review mostrou que ler só condições deixava passar variável, ação em duas linhas, valor impresso cru e outro arquivo `.tpl`. Casos de teste para cada forma |
 | D7 | **Sem mudança de versão de chart** (Q1) | Os charts internos são aplicados a partir do git. O `aegis-agent` já recusa os mesmos casos antes da `_library`, então o comportamento dele não muda; sem nova versão, o merge não publica chart |
 
 ---
@@ -82,10 +82,14 @@ Render do `aegis-ingestor` na `main` (`fdd7141`), Helm 3.19.0. Contagens de char
 | T7 | Information Disclosure (mensagem) | A mensagem de erro repete um valor sensível no log da CI | Baixo | D4, SAC3 |
 
 **Riscos residuais:**
-- Os booleanos próprios dos charts e os campos de texto da `_library` (card novo).
-- Um chart pai com a `_library` antiga substitui o `aegis.labels` e a guarda some. Nenhum chart interno é usado como dependência hoje; só o `aegis-agent` é público, e ele tem a própria guarda.
-- `--set networkPolicy=null` apaga o mapa inteiro, e a guarda não sabe que o chart usava NetworkPolicy. Exige escrever o nulo no mapa pai.
-
+- Os booleanos próprios dos charts e os campos de texto da `_library` (card novo UTRz0Szf).
+- **Chart pai com uma `_library` antiga** (achado A1 do review, decisão no Gate 3). Nomes de template são globais, e a cópia que o Helm lê por último vale para todos os subcharts. Medido:
+  - num chart pai com o `aegis-agent` 0.9.0 publicado ao lado do `aegis-ingestor` da branch, a `_library` do agent vale para os dois; o texto com quebra de linha volta a gerar `privileged: true` no ingestor, e `allowDNS: "false"` volta a manter o DNS;
+  - com só o `aegis.labels` antigo, o texto em `readOnlyRootFilesystem`, `allowDNS` e `networkPolicy.enabled` continua recusado, mas o texto em `metrics.enabled` e o nulo em `networkPolicy.enabled` e `serviceAccount.create` passam (testado no `render-checks.sh`).
+  - Hoje nenhum chart interno é instalado dentro de outro, então não há caminho de exploração.
+- **Mapa pai nulo:** `--set networkPolicy=null` e `--set serviceAccount=null` fazem o render falhar com erro do Go (`nil pointer`) no `if` dos templates dos charts: falha fechada, sem a mensagem da guarda. `metrics=null` renderiza, sem efeito de segurança. `containerSecurityContext=null` renderiza só nos charts que não usam o helper (clickhouse, kafka, postgresql, timescaledb).
+- **Limite da checagem da CI (D6):** ela lê todo `.Values.x.y` dos templates da `_library` e recusa `.Values` lido inteiro. Não segue um valor que chega por parâmetro de `include` (`dict "on" .Values.x`) e é lido como `.on` no helper chamado; o caminho aparece na chamada, então só passa se estiver numa das listas.
+- A mensagem do `aegis.runAsNonRoot` (HU293) mostra o valor recebido. Já existia; vai para o card novo.
 ---
 
 ## Acceptance Criteria
@@ -144,7 +148,7 @@ Render do `aegis-ingestor` na `main` (`fdd7141`), Helm 3.19.0. Contagens de char
 |---------|---------|
 | `charts/_library/templates/_helpers.tpl` | guarda nova e as três chamadas |
 | `charts/aegis-ingestor/tests/boolean_values_test.yaml` | novo, casos de unittest |
-| `scripts/render-checks.sh` | casos com nulo e `--set-string`, e a checagem de booleano novo da `_library` |
+| `scripts/render-checks.sh` | casos com nulo e `--set-string`, chart pai com `aegis.labels` antigo, a checagem de booleano novo da `_library`, e as mensagens esperadas do `networkPolicy.enabled` do `aegis-synthetics-browser` (seção HU318), que agora vêm da guarda da `_library` |
 | `docs/stories/HU323-story.md` | esta story |
 
 Nenhum outro arquivo muda.
@@ -174,3 +178,10 @@ Nenhum outro arquivo muda.
 - **HU320:** regra de mudar o nome do helper quando a regra mudar.
 - **2026-12-17, Gate 1:** aprovado pelo dev como Security-Critical, com o escopo nos booleanos da `_library` e um card novo para os booleanos próprios dos charts.
 - **2026-12-17, Gate 2:** aprovado pelo dev com as recomendações. Q1: sem versão nova de chart. Q2: `metrics.enabled` na guarda.
+- **2026-12-17, review adversarial:** dois revisores, nenhum bloqueante.
+  - **A1 (importante):** chart pai com o `aegis-agent` 0.9.0 ao lado de outro chart aegis desliga a guarda nos irmãos. Reproduzido. Decisão no Gate 3; descrito nos riscos residuais.
+  - **B1 (importante):** a checagem da CI só lia condições, num arquivo. Corrigido (D6), com casos de teste para variável, duas linhas, valor impresso, outro arquivo e `.Values` inteiro.
+  - **B2, B3:** os riscos do mapa pai nulo e do chart pai com nulo estavam descritos errado ou faltavam. Corrigidos, com teste.
+  - **B4:** a seção HU318 passou a receber a mensagem da `_library`; agora explicado no script e na lista de arquivos.
+  - **B6:** a mensagem de nulo não descrevia o `readOnlyRootFilesystem`, e a de mapa não trazia o comando de correção. Corrigidas.
+  - Os demais, menores, foram corrigidos ou registrados.
