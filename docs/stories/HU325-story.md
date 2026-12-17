@@ -8,7 +8,7 @@
 | Track | **Full Flow** (Gate 1 aprovado em 2026-12-17). Decisão com ADR, vários repos. O chart que o cliente instala e o pipeline que o publica não mudam (AC1, AC2); se isso mudar, a HU vira Security-Critical |
 | Repo | `dodo_helm_charts` |
 | Branch | `refactor/HU325-charts-de-servico-legados`, a partir de `main` (`acc2381`) |
-| Outros repos | `dodo_wiki` (ADR-005), `dodo_portal` (link do RBAC), `dodo_gitops` (referências aos charts), `dodo_devops_templates` (workflows da DigitalOcean), `dodo_product` (mapa de repos), `dev-env-docker-compose` (modo minikube, conforme Q3) |
+| Outros repos | `dodo_wiki` (ADR-005), `dodo_dashboard` (link do RBAC), `dodo_gitops` (referências aos charts), `dodo_devops_templates` (workflows da DigitalOcean), `dodo_product` (mapa de repos), `dev-env-docker-compose` (modo minikube, conforme Q3) |
 | Origem | Fechamento da HU324 (card UTRz0Szf, PR #85): o merge não chega ao staging, que roda com os manifestos do `dodo_gitops` |
 
 ---
@@ -25,7 +25,7 @@
 - Manter o render do `aegis-agent` idêntico e não publicar versão nova dele (AC1, AC2).
 - Manter na CI a cobertura dos helpers da `_library` que o agent usa, com um chart de teste no lugar dos charts removidos (D4, AC3).
 - Tirar do repo, da CI e dos docs tudo o que só servia aos charts removidos (D5, D6).
-- Levar o RBAC de referência para um caminho próprio, com o mesmo conteúdo, e o portal passar a mostrar um link para ele (D7).
+- Levar o RBAC de referência para um caminho próprio, com o mesmo conteúdo, e a tela de integração com Kubernetes do dashboard passar a mostrar um link para ele (D7).
 - Remover as referências aos charts no `dodo_gitops` e os workflows da DigitalOcean no `dodo_devops_templates` (D8, D9).
 - Atualizar o mapa de repos no `dodo_product` e no CLAUDE.md da raiz (D10).
 
@@ -61,7 +61,7 @@
   - o job `template` passa os `values/` globais;
   - o `lint` adiciona o repo do Falco.
 - **Fora do repo** (branch padrão de todos os 49 repos da org, clonados ou lidos pela API):
-  - `dodo_portal`: `remediation-connections-card.tsx` mostra ao cliente o caminho `dodo_helm_charts/charts/aegis-ai-core/remediation-rbac-template.yaml` como texto, sem link;
+  - `dodo_dashboard` (branches `develop` e `staging`): `app/integrations/kubernetes/page.tsx` mostra ao cliente o caminho `dodo_helm_charts/charts/aegis-ai-core/remediation-rbac-template.yaml` como texto, sem link, lido de `messages/{pt-BR,en-US}.json`. A `main` desatualizada do `dodo_portal` tem um cartão antigo com o mesmo caminho, que a release do ADR-004 substitui;
   - `dodo_gitops`: `README.md:47` (histórico da migração), `clusters/staging/apps/synthetics-browser/README.md` ("Generated from …") e `scripts/migrate-from-helm.py` (migração única, já feita);
   - `dodo_devops_templates`: `reusable-helm-deploy.yml`, `reusable-build-push.yml` e `reusable-build-push-deploy.yml`, do cluster e do registry da DigitalOcean. Nas branches `develop` e `staging` ninguém os chama. Só as `main` desatualizadas de 12 serviços, que a release do ADR-004 substitui pela `staging`;
   - `dev-env-docker-compose` (privado): `setup-minikube.sh` instala os charts de serviço com `values/values-dev.yaml` num minikube local. Último commit em 2026-09-02;
@@ -80,7 +80,7 @@
 | D4 | As checagens dos helpers que o agent usa e que hoje rodam em charts de serviço passam a rodar em `tests/fixtures/library-probe/`, um chart mínimo fora de `charts/` que inclui esses helpers com defaults iguais aos do ingestor | Mantém a cobertura dos caminhos que as guardas do agent barram antes (root, capabilities, nulo em `runAsNonRoot`, chart pai com `_library` antiga). Fora de `charts/`, não é lintado, empacotado nem publicado como produto | `scripts/render-checks.sh:843-880,1338-1412` |
 | D5 | Sai do repo: os 24 charts, `values/`, `scripts/deploy.sh`, `scripts/seed-topology-infra.yaml`, `tests/staging-wiring.sh`, `docs/deploy-guide.md`, `docs/superpowers/` e `security/`. As `docs/stories` ficam, porque os cards do Trello apontam para elas | Instruções que levariam alguém a fazer deploy pelo caminho morto. Tudo fica na tag (D2) | — |
 | D6 | CI e Makefile só com o que fica: o filtro passa a incluir `scripts/**`, `tests/**` e `.github/**`; o `template` renderiza o agent com `values.yaml`, `values-staging.yaml` e `values-prod.yaml`; sai o repo do Falco | Hoje um PR que muda só o `render-checks.sh` passa sem CI | `.github/workflows/helm-ci.yml:24-31` |
-| D7 | O RBAC de referência vai para `remediation/rbac-reference.yaml`, com os mesmos objetos. O cabeçalho deixa de falar "this chart". O portal mostra um link para o arquivo na `main` do GitHub, em vez do caminho em texto | Sem o chart do ai-core, o caminho antigo ficaria numa pasta de chart que não existe. O repo é público, então o link abre para o cliente | `charts/aegis-ai-core/remediation-rbac-template.yaml`, `dodo_portal/.../remediation-connections-card.tsx:14,139` |
+| D7 | O RBAC de referência vai para `remediation/rbac-reference.yaml`, com os mesmos objetos. O cabeçalho deixa de falar "this chart". O dashboard mostra um link para o arquivo na `main` do GitHub, em vez do caminho em texto | Sem o chart do ai-core, o caminho antigo ficaria numa pasta de chart que não existe. O repo é público, então o link abre para o cliente | `charts/aegis-ai-core/remediation-rbac-template.yaml`, `dodo_dashboard/app/integrations/kubernetes/page.tsx:146` |
 | D8 | `dodo_gitops`: sai `scripts/migrate-from-helm.py`; o `README.md` e o README do synthetics-browser apontam para a tag | A migração foi única e o script quebraria sem os charts. Nada muda no que o Flux aplica | `dodo_gitops/README.md:47` |
 | D9 | `dodo_devops_templates`: saem `reusable-helm-deploy.yml`, `reusable-build-push.yml` e `reusable-build-push-deploy.yml` | Miram o cluster e o registry da DigitalOcean. Sem eles, um `cd.yml` antigo reativado por engano falha na hora em vez de tentar o deploy | Plano da migração |
 | D10 | `dodo_product` (`CLAUDE.md`) e o CLAUDE.md da raiz descrevem o `dodo_helm_charts` como o repo do chart do agent e o `dodo_gitops` como o deploy. O `backlog/fase-09-deploy.md` é histórico e ganha só uma nota no topo | Agentes e devs leem esses mapas primeiro | `dodo_product/CLAUDE.md:179,212` |
@@ -93,7 +93,7 @@
 | A remoção muda o que o cliente instala | AC1 e AC2: render do agent idêntico nas combinações de values do repo e do `get.sh`, os 20 defines idênticos byte a byte, nenhum arquivo de `charts/aegis-agent/` alterado, então o `helm-publish.yml` não dispara |
 | A CI perde cobertura dos helpers da `_library` | AC3: as mutações das HUs 316, 320 e 323 nos helpers que ficam continuam mortas pelo `render-checks.sh` novo |
 | Alguém ainda usa um chart de serviço | Levantamento acima (49 repos). O modo minikube do `dev-env-docker-compose` é o único consumidor; o caminho dele depende de Q3. A tag recupera qualquer chart |
-| O portal mostra um caminho que não existe entre os dois merges | O PR do `dodo_helm_charts` entra antes do PR do portal. Só existe staging, e o intervalo é o da promoção |
+| O dashboard mostra um caminho que não existe entre os dois merges | O PR do `dodo_helm_charts` entra antes do PR do dashboard. Só existe staging, e o intervalo é o da promoção |
 
 ---
 
@@ -132,7 +132,7 @@
 ### AC7 — O RBAC de referência
 - **DADO** o arquivo antigo e `remediation/rbac-reference.yaml`
 - **QUANDO** comparo os objetos com `yq`
-- **ENTÃO** são iguais, e o portal no staging mostra um link que abre o arquivo (HTTP 200)
+- **ENTÃO** são iguais, e o dashboard no staging mostra um link que abre o arquivo (HTTP 200)
 
 ### AC8 — O staging não muda
 - **DADO** o PR do `dodo_gitops`
@@ -155,7 +155,7 @@
 5. Remover os 24 charts e os arquivos da D5; remover os 5 defines e as checagens deles — D3, D5, AC1, AC2, AC5
 6. CI, Makefile, `.pre-commit-config.yaml`, README e CLAUDE.md do repo — D6, AC4, AC5
 7. RBAC para `remediation/` — D7, AC7
-8. PRs nos outros repos: `dodo_portal`, `dodo_gitops`, `dodo_devops_templates`, `dodo_product` e, conforme Q3, `dev-env-docker-compose` — D7 a D10, AC7 a AC9
+8. PRs nos outros repos: `dodo_dashboard`, `dodo_gitops`, `dodo_devops_templates`, `dodo_product` e, conforme Q3, `dev-env-docker-compose` — D7 a D10, AC7 a AC9
 9. Review adversarial (2 revisores), Gate 3, PRs
 10. Depois do merge: arquivar o `dodo_helm_charts_infra` com OK; cards huczInhb e 5T8iso60 fechados como "não se aplica"; card 9Ri0ohmy restrito ao agent — D11
 
@@ -175,7 +175,7 @@
 
 **Outros repos**
 - `dodo_wiki`: `adr/ADR-005-dodo-helm-charts-so-chart-do-agent.md`, `README.md` (índice)
-- `dodo_portal`: `src/app/(protected)/settings/integrations/_components/remediation-connections-card.tsx`
+- `dodo_dashboard`: `app/integrations/kubernetes/page.tsx`, `page.test.tsx`, `messages/pt-BR.json`, `messages/en-US.json`
 - `dodo_gitops`: `README.md`, `clusters/staging/apps/synthetics-browser/README.md`, `scripts/migrate-from-helm.py` (removido)
 - `dodo_devops_templates`: os três workflows da D9 (removidos)
 - `dodo_product`: `CLAUDE.md`, `backlog/fase-09-deploy.md` (nota no topo)
@@ -188,11 +188,41 @@
 
 - O `render()` do `render-checks.sh` recebe o nome do chart e monta `charts/<nome>`; o probe precisa de um caminho fora de `charts/`.
 - O `helm-publish.yml` só dispara em `charts/aegis-agent/**`. A HU não toca nesse diretório; a próxima versão do agent leva a `_library` sem os 5 defines, com o mesmo render (AC2).
-- O `dodo_portal` segue o gitflow do ADR-004: branch da `develop`, PR na `develop`.
+- O `dodo_dashboard` segue o gitflow do ADR-004: branch da `develop`, PR na `develop`.
 - O `dodo_gitops` é trunk-based: o merge na `main` é aplicado pelo Flux. O PR só mexe em README e em script, fora dos `kustomization.yaml` (AC8).
 - O repo é público: sem host, IP ou nome de cliente nos arquivos novos.
 
 ---
+
+## Resultados (2026-12-17)
+
+- **RED** (`3780139`): as checagens da `_library` apontadas para o probe, que ainda não existia: 37 falhas, nenhuma fora do probe.
+- **GREEN** (`5733443`): `render-checks.sh` com rc 0.
+- **Depois da remoção:**
+  - `render-checks.sh` com rc 0 e 537 checagens ok (antes 985: o laço da HU323 rodava em cerca de 22 charts e agora roda no probe), 48 delas no probe; 1336 linhas, antes 1868;
+  - helm-unittest do agent: 342 de 342;
+  - shellcheck, yamllint, actionlint e `make lint-all` limpos;
+  - o job `template` da CI, simulado localmente nas três entradas da matriz, renderiza.
+- **AC1:** 8 combinações iguais, 0 diferentes, todas com rc 0. São defaults, `values-staging`, `values-prod`, os `--set` do `get.sh` com e sem `tls.secretName`, privileged, NetworkPolicy desligada e métricas desligadas. Só a anotação `deploy-timestamp` do `values-prod` (hora do render) é normalizada. `git diff acc2381 -- charts/aegis-agent` é vazio.
+- **AC2:** 20 defines usados pelo agent, todos iguais. Saíram só os 5 da D3.
+- **AC3:**
+  - 16 mutações nos helpers que ficam, mais o controle: 16 mortas, controle vivo.
+  - Oito delas (root sem `runAsNonRoot: false`, capacidade em root, `runAsNonRoot` em texto, as duas mensagens que mostrariam o valor, nulo aceito, pai que não é mapa e mensagem do `booleanV1` com o valor) só morrem pelas checagens do probe; o helm-unittest do agent não pega nenhuma.
+  - Na primeira rodada, a mutação que tira a chamada do `booleanV1` em `aegis.containerSecurityContext` sobreviveu: ver Story History.
+- **AC5:** nenhum dos 24 nomes nos arquivos que ficam, fora os nomes de host nas checagens de TLS do agent e um comentário no fixture `charts/aegis-agent/tests/values/chart-0.5.0-values-staging.yaml`. Mexer nele mudaria `charts/aegis-agent/` e publicaria uma versão do chart.
+- **AC6:** a tag `service-charts-final` (local até o Gate 3) aponta para `acc2381`. Os 23 charts com dependência só local renderizam a partir dela. O `aegis-falco` depende do chart oficial do Falco, que exigiria download; não foi renderizado.
+- **AC7:**
+  - Os objetos do RBAC são iguais pelo `yq` (Namespace, ServiceAccount, ClusterRole, ClusterRoleBinding).
+  - O teste do link no dashboard (`ac73b53`) e a mudança (`c6228ff`) ainda não rodaram: falta `node_modules` da `develop` (ver Q5).
+  - O HTTP 200 do link só pode ser conferido depois do merge.
+- **AC8:** `kustomize build` idêntico nos 20 apps de `clusters/staging/apps`; `make validate` do `dodo_gitops` ok.
+- **AC9:** a varredura das branches `develop` e `staging` dos 49 repos (Situação atual) não achou chamada. Repito antes do merge do `dodo_devops_templates`.
+- **Commits nos outros repos** (locais, sem push):
+  - `dodo_dashboard` `ac73b53`, `c6228ff`;
+  - `dodo_gitops` `aa1f038`;
+  - `dodo_devops_templates` `bd744d5`;
+  - `dodo_product` `4cdc169`;
+  - `dodo_wiki` `eec182d`, `3bda471`.
 
 ## Perguntas para o Gate 2
 
@@ -200,12 +230,16 @@
 - **Q2:** Concorda em deixar os `cd.yml.disabled`/`ci.yml.disabled` dos 13 serviços fora desta HU? Apagá-los custaria 13 builds e redeploys no staging.
 - **Q3:** O modo minikube do `dev-env-docker-compose` ainda é usado? Se sim, o `setup-minikube.sh` passa a ler os charts da tag; se não, o modo sai do repo.
 - **Q4:** O dev responsável pelos charts de serviço concorda com o ADR-005?
+- **Q5 (Gate 3):** rodar `npm ci` na worktree do `dodo_dashboard` para executar o teste do link, ou deixar a CI do PR validar.
 
 ---
 
 ## Story History
 
 - **2026-12-17:** Gate 1 aprovado como Full Flow, com a direção de manter só o chart do agent, a `_library` e o RBAC de referência, e alinhar com o time antes do Gate 2.
+- **2026-12-17 (implementação):** o link do RBAC muda no `dodo_dashboard`, não no `dodo_portal`. O levantamento leu só a branch padrão de cada repo. No portal, o cartão existe só na `main` desatualizada; na `develop` e na `staging`, a tela fica no dashboard.
+- **2026-12-17 (implementação):** o chart pai com `aegis.labels` antigo passou a embrulhar o `aegis-agent`, que é o que um cliente embrulharia. Com isso, a guarda própria do agent escondeu a chamada do `booleanV1` em `aegis.containerSecurityContext`, e a mutação que a tira sobreviveu. O mesmo chart pai passou a rodar também com o probe (`readOnlyRootFilesystem` e `allowDNS` em texto); a mutação morreu.
+- **2026-12-17 (implementação):** `serviceAccount.annotations` saiu da lista `LIB_NON_BOOLEANS` (só o `aegis.serviceAccount` removido o lia) e fica na `NON_BOOLEANS` do agent, cujo template o lê.
 - **2026-12-17:** Gate 2 aprovado com Q1 (remover os 5 defines) e Q2 (os `.disabled` ficam fora). Q3 e Q4 aguardam o dev responsável pelos charts de serviço.
 - **2026-12-17:** levantamento corrigiu dois números do card: são 24 charts além do agent (não 23), e nenhum workflow que roda chama o deploy da DigitalOcean (a primeira versão do card dizia 10 repos).
 - **Antes:** HUs 290 a 324 endureceram os charts; as mudanças dos 24 charts ficam na tag `service-charts-final`.
