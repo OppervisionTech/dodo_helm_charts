@@ -161,6 +161,8 @@ Nenhum outro arquivo muda.
 
 ## Perguntas para o Gate 2
 
+> **Gate 2 aprovado em 2026-12-17 com as duas recomendações.**
+
 - **Q1 — Versão:** recomendo não mudar versão de nenhum chart (D7), e o merge não publica nada. A alternativa é `aegis-agent` 0.9.1, só para o pacote publicado ter a `_library` nova, sem mudança de comportamento.
 - **Q2 — `metrics.enabled`:** o texto não tem efeito de segurança (B9). Recomendo incluir mesmo assim, pela regra única e porque a checagem da CI pede.
 
@@ -171,3 +173,4 @@ Nenhum outro arquivo muda.
 - **HU313:** criou o `aegis-agent.booleanGuards` e deixou os outros charts para esta HU (Q5).
 - **HU320:** regra de mudar o nome do helper quando a regra mudar.
 - **2026-12-17, Gate 1:** aprovado pelo dev como Security-Critical, com o escopo nos booleanos da `_library` e um card novo para os booleanos próprios dos charts.
+- **2026-12-17, Gate 2:** aprovado pelo dev com as recomendações. Q1: sem versão nova de chart. Q2: `metrics.enabled` na guarda.
