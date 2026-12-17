@@ -86,7 +86,7 @@ NetworkPolicy, a writable root filesystem, the default ServiceAccount.
   when a template skips its resource on one of these booleans
   (networkpolicy.yaml and serviceaccount.yaml do).
 - A boolean is checked only when its parent map is in the values: a chart
-  that does not use the helper has no such map (aegis-kong).
+  that does not use the helper has no such map.
   networkPolicy.allowDNS is checked in aegis.networkPolicy, the only helper
   that reads it.
 - A boolean that a library helper reads goes in this list or in a "path"

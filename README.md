@@ -1,16 +1,13 @@
-# dodo_helm_charts — Helm Charts for DoDo AegisOps AI
+# dodo_helm_charts — Helm chart of the DoDo AegisOps agent
 
-Helm charts for deploying all AegisOps components on Kubernetes.
+The Helm chart that customers install to run the AegisOps agent on Kubernetes
+(`charts/aegis-agent`), and the library chart it depends on (`charts/_library`).
 
-> **Status:** the platform environments (staging) are no longer deployed from
-> this repo. Their manifests, env and SOPS secrets live in
-> [`dodo_gitops`](https://github.com/OppervisionTech/dodo_gitops), applied by Flux.
->
-> The one chart still in use is **`charts/aegis-agent`**: the customer installer
-> (`get.sh --mode k8s` in `dodo_agent`) installs it from
-> `oci://ghcr.io/oppervisiontech/charts/aegis-agent`, and each `dodo_agent`
-> release opens the chart bump PR here. Keep that chart maintained; treat the
-> other charts as legacy.
+> **Where is the rest?** The platform services are not deployed from this repo.
+> Their manifests, env and SOPS secrets live in
+> [`dodo_gitops`](https://github.com/OppervisionTech/dodo_gitops), applied by
+> Flux. The service and infrastructure charts that used to live here were removed
+> in HU325; the tag `service-charts-final` has them as they were.
 
 ## Prerequisites
 
@@ -21,128 +18,39 @@ Helm charts for deploying all AegisOps components on Kubernetes.
 ## Structure
 
 ```text
-charts/                  # One directory per chart
-  _library/              # Shared helpers (library chart)
-  aegis-agent/           # Agent DaemonSet
-  aegis-ingestor/        # Ingestor Deployment + HPA
-  aegis-ai-core/         # AI Core Deployment
-  aegis-query-api/       # Query API Deployment + HPA
-  aegis-metric-worker/   # Metric Worker Deployment
-  aegis-log-worker/      # Log Worker Deployment
-  aegis-health-monitor/  # Health Monitor Deployment
-  aegis-otel-worker/     # OTEL Worker Deployment
-  aegis-alerts/          # Alerts Worker Deployment
-  aegis-dashboard/       # Dashboard Deployment + Ingress
-  aegis-portal/          # Portal Deployment + Ingress
-  aegis-kong/            # Kong API Gateway
-  aegis-kafka/           # Kafka StatefulSet
-  aegis-timescaledb/     # TimescaleDB StatefulSet
-  aegis-clickhouse/      # ClickHouse StatefulSet
-  aegis-postgresql/      # PostgreSQL StatefulSet
-  aegis-redis/           # Redis StatefulSet
-values/                  # Environment-specific values
-  values-dev.yaml
-  values-qa.yaml
-  values-prod.yaml
-scripts/                 # Deploy helpers
-tests/                   # Chart test structure
-docs/                    # Chart documentation
+charts/
+  _library/              # Shared helpers (library chart), bundled into aegis-agent
+  aegis-agent/           # Agent DaemonSet, published to GHCR (see below)
+remediation/
+  rbac-reference.yaml    # RBAC a customer applies to their own cluster for remediation
+scripts/
+  render-checks.sh       # Render checks that helm-unittest cannot express
+tests/fixtures/
+  library-probe/         # Test-only chart for the library helpers; never published
+docs/stories/            # Story files of the HUs of this repo
 ```
 
 ## Usage
 
 ```bash
-# Lint all charts
+# Lint the charts
 make lint-all
 
-# Render templates for a chart
-make template CHART=aegis-agent ENV=dev
+# Render the agent with the defaults, or with values-staging.yaml / values-prod.yaml
+make template CHART=aegis-agent
+make template CHART=aegis-agent ENV=prod
 
-# Run unit tests
+# Unit tests and render checks
 make test
-
-# Deploy a chart. values/values-<env>.yaml have one key per chart (umbrella
-# format), which a chart installed on its own ignores: aegis-agent then
-# installs with its defaults, which point to the staging endpoint and need
-# the aegis-agent-credentials Secret (see "Instalação pública (OCI)").
-helm install aegis-agent charts/aegis-agent -f values/values-dev.yaml -n aegisops
-
-# Deploy with environment values
-./scripts/deploy.sh dev aegis-agent
 ```
 
-## Adding a New Chart
+## Remediation RBAC
 
-1. Create directory `charts/<chart-name>/`
-2. Add `Chart.yaml` (apiVersion: v2, type: application)
-3. Add `_library` as dependency in `Chart.yaml`
-4. Create `templates/` with your resources using `_library` helpers
-5. Create `values.yaml` with defaults
-6. Add tests in `charts/<chart-name>/tests/`
-7. Run `make lint CHART=<chart-name>` to validate
-
-## Staging deployment
-
-Staging usa o cluster DOKS para apps e um droplet Docker (mesma VPC DigitalOcean) para a infra (Postgres, TimescaleDB, ClickHouse, Kafka, Redis). Charts de infra (`aegis-postgresql`, `aegis-clickhouse`, `aegis-kafka`, `aegis-redis`, `aegis-timescaledb`) **não devem ser instalados em staging** — substituídos pelo droplet.
-
-### Cluster pré-requisitos
-
-Cada namespace alvo precisa do Secret compartilhado **`dodo-db-credentials`** com 14 chaves:
-
-```
-tsdb-host, tsdb-port, tsdb-password
-pg-host, pg-port, pg-password
-clickhouse-host, clickhouse-http-port, clickhouse-native-port, clickhouse-password
-redis-host, redis-port, redis-password
-kafka-bootstrap
-```
-
-Esse Secret é provisionado fora destes charts (manualmente ou via outro pipeline) e referenciado por todos os charts via `valueFrom.secretKeyRef`. Ver helper `aegis.dbCredsEnv` em `charts/_library/templates/_helpers.tpl`.
-
-### Padrão de deploy
-
-Pipeline de cada repo de aplicação roda algo como:
-
-```bash
-helm upgrade --install aegis-<svc> charts/aegis-<svc> \
-  -f charts/aegis-<svc>/values-staging.yaml \
-  --set image.tag=<sha> \
-  -n dodo
-```
-
-Os charts compõem as DSNs (postgres://...) em runtime usando `$(VAR)` substitution do Kubernetes a partir das variáveis de ambiente que vêm do `dodo-db-credentials`. O chart **não** cria Secrets de DB — apenas os referencia.
-
-### Secrets adicionais por aplicação
-
-Apps que precisam de credenciais não-DB (Anthropic, Stripe, Supabase, JWT pubkey) consomem um Secret próprio criado pelo pipeline do repo da aplicação:
-
-| App | Secret name (default em values-staging.yaml) | Conteúdo esperado |
-|---|---|---|
-| `aegis-ai-core` | `aegis-ai-core-app-secrets` | `DODO_LLM_API_KEY`, `DODO_CLAUDE_API_KEY` |
-| `aegis-portal` | `aegis-portal-app-secrets` | `SUPABASE_SERVICE_ROLE_KEY`, `STRIPE_*`, `DATABASE_URL` |
-| `aegis-query-api` | `aegis-query-api-jwt` | key `jwt-public.pem` (PEM bytes — montado como arquivo) |
-| `aegis-alerts`, `aegis-metric-worker`, `aegis-otel-worker` | — | (sem segredos não-DB) |
-
-Pipeline cria via, ex.:
-
-```bash
-kubectl -n dodo create secret generic aegis-ai-core-app-secrets \
-  --from-literal=DODO_LLM_API_KEY="$ANTHROPIC_KEY" \
-  --from-literal=DODO_CLAUDE_API_KEY="$ANTHROPIC_KEY"
-```
-
-```bash
-kubectl -n dodo create secret generic aegis-query-api-jwt \
-  --from-file=jwt-public.pem=/path/to/jwt-public.pem
-```
-
-### Charts cobertos por staging
-
-`aegis-ai-core`, `aegis-alerts`, `aegis-metric-worker`, `aegis-otel-worker`, `aegis-portal`, `aegis-query-api`.
-
-### Limitação Next.js (aegis-portal)
-
-`NEXT_PUBLIC_*` configuradas no `values-staging.yaml` valem **apenas para SSR/API routes do Node**. O bundle JS do client foi inlinado em build time pelo Dockerfile de `dodo_portal` — a imagem em `registry.digitalocean.com/dodo-aegisops-staging/dodo_portal` precisa ser publicada com `ARG NEXT_PUBLIC_API_URL=https://api.staging.oppervision.com.br` etc. Override no Helm sozinho não atualiza o JS do browser.
+`remediation/rbac-reference.yaml` is the RBAC that the portal points customers
+to before they connect a cluster for automatic remediation: a namespace, a
+ServiceAccount and a ClusterRole with only the verbs the remediation executor
+uses. The customer applies it with their own access; nothing in this repo
+installs it. The steps are in the header of the file.
 
 ## Instalação pública (OCI)
 
@@ -580,10 +488,9 @@ a mesma identidade aparecem como um host só. Apagar
 
 ## Conventions
 
-- One chart per service (no umbrella chart)
-- All charts depend on `_library` for shared helpers
-- Values separated by environment (`values-dev.yaml`, `values-qa.yaml`, `values-prod.yaml`)
-- No secrets in plain text (use `secretRef`, sealed-secrets, or external-secrets)
+- Every chart depends on `_library` for shared helpers
+- Values by environment in the chart (`values-staging.yaml`, `values-prod.yaml`)
+- No secrets in plain text: the chart only references Secrets by name
 - Resource limits defined for every container
 - Health checks (liveness + readiness) in every chart
 - Network policies are restrictive (deny-all default)
