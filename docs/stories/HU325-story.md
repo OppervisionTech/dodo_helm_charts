@@ -226,7 +226,7 @@
   - `dodo_dashboard` #183 (`ac73b53`, `c6228ff`), depois do #86;
   - `dodo_gitops` #98 (`af8882a`), mergeado em 2026-12-18;
   - `dodo_devops_templates` #8 (`bd744d5`, `ff4c701`), mergeado em 2026-12-18;
-  - `dodo_product` #2 (`6b4eafb`);
+  - `dodo_product` #2 (`6b4eafb`), mergeado na `develop` em 2026-12-18;
   - `dodo_wiki` #2 (`eec182d`, `3bda471`, `dce4601`), mergeado em 2026-12-18 com o ADR-005 como "proposto".
 
 ## Perguntas para o Gate 2
