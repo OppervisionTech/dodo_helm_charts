@@ -1,0 +1,195 @@
+# The library helpers that aegis-agent uses, on a chart without the agent's
+# own guards (HU325). The cases come from the aegis-ingestor suite (HU323,
+# HU324), removed with that chart. Nulls, --set-string, int64 and parent
+# charts are in scripts/render-checks.sh.
+suite: library-probe, library helpers (HU323, HU324, HU325)
+templates:
+  - templates/deployment.yaml
+  - templates/networkpolicy.yaml
+  - templates/serviceaccount.yaml
+tests:
+  # AC2: text. Helm renders the templates in reverse name order and stops at
+  # the first failure: serviceaccount.yaml here, whatever template reads the
+  # value. The guard runs in aegis.labels; allowDNS only in the policy.
+  - it: refuses readOnlyRootFilesystem as text
+    template: templates/serviceaccount.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got string\. '
+
+  - it: refuses readOnlyRootFilesystem as text with a new line
+    template: templates/serviceaccount.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: "true\n  privileged: true"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got string\. '
+
+  - it: refuses networkPolicy.enabled as text
+    template: templates/serviceaccount.yaml
+    set:
+      networkPolicy.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'networkPolicy\.enabled must be a boolean \(true or false\), got string\. '
+
+  - it: refuses networkPolicy.allowDNS as text
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.allowDNS: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'networkPolicy\.allowDNS must be a boolean \(true or false\), got string\. '
+
+  - it: refuses serviceAccount.create as text
+    template: templates/serviceaccount.yaml
+    set:
+      serviceAccount.create: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'serviceAccount\.create must be a boolean \(true or false\), got string\. '
+
+  - it: refuses metrics.enabled as text
+    template: templates/serviceaccount.yaml
+    set:
+      metrics.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'metrics\.enabled must be a boolean \(true or false\), got string\. '
+
+  # AC2: other types.
+  - it: refuses a number
+    template: templates/serviceaccount.yaml
+    set:
+      metrics.enabled: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'metrics\.enabled must be a boolean \(true or false\), got float64\. '
+
+  - it: refuses a list
+    template: templates/serviceaccount.yaml
+    set:
+      metrics.enabled: []
+    asserts:
+      - failedTemplate:
+          errorPattern: 'metrics\.enabled must be a boolean \(true or false\), got slice\. '
+
+  - it: refuses a map
+    template: templates/serviceaccount.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'containerSecurityContext\.readOnlyRootFilesystem must be a boolean \(true or false\), got map\. '
+
+  - it: refuses a parent that is not a map
+    template: templates/serviceaccount.yaml
+    set:
+      networkPolicy: "off"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'networkPolicy must be a map, got string\. '
+
+  # AC4: true and false keep their meaning.
+  - it: renders readOnlyRootFilesystem false
+    template: templates/deployment.yaml
+    set:
+      containerSecurityContext.readOnlyRootFilesystem: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: false
+
+  - it: renders readOnlyRootFilesystem true
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+
+  - it: renders no policy with networkPolicy.enabled false
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no DNS rule with allowDNS false
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.allowDNS: false
+    asserts:
+      - notContains:
+          path: spec.egress
+          content:
+            to: []
+            ports:
+              - {protocol: UDP, port: 53}
+              - {protocol: TCP, port: 53}
+
+  - it: renders the DNS rule with allowDNS true
+    template: templates/networkpolicy.yaml
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to: []
+            ports:
+              - {protocol: UDP, port: 53}
+              - {protocol: TCP, port: 53}
+
+  - it: uses the default ServiceAccount with create false
+    template: templates/deployment.yaml
+    set:
+      serviceAccount.create: false
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: default
+
+  - it: renders no ServiceAccount with create false
+    template: templates/serviceaccount.yaml
+    set:
+      serviceAccount.create: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no scrape annotation with metrics false
+    template: templates/deployment.yaml
+    set:
+      metrics.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["prometheus.io/scrape"]
+
+  - it: uses the chart's ServiceAccount with create true
+    template: templates/deployment.yaml
+    release:
+      name: t
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: t-library-probe
+
+  - it: renders the scrape annotation with metrics true
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["prometheus.io/scrape"]
+          value: "true"
+
+  # HU324, AC7: the library shows the kind of runAsNonRoot, not the value.
+  - it: refuses runAsNonRoot as text without the value
+    template: templates/deployment.yaml
+    set:
+      podSecurityContext.runAsNonRoot: marker-bool-324
+    asserts:
+      - failedTemplate:
+          errorPattern: '^podSecurityContext\.runAsNonRoot must be true or false, or left out \(it means true\), got string\. '
+      - failedTemplate:
+          errorPattern: 'marker-bool-324'
+        not: true

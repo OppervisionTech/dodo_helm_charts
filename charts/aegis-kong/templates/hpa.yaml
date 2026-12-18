@@ -1,4 +1,0 @@
-{{/*
-HPA removido na v0.2.0.
-Autoscaling gerenciado pelo subchart `kic` sob kic.autoscaling.
-*/}}

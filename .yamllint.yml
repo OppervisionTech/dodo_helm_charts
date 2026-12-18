@@ -7,6 +7,9 @@ ignore: |
   charts/*/templates/
   charts/*/charts/
   charts/*/Chart.lock
+  tests/fixtures/*/templates/
+  tests/fixtures/*/charts/
+  tests/fixtures/*/Chart.lock
 
 rules:
   line-length:

@@ -1,5 +1,0 @@
-{{/*
-Service removido na v0.2.0.
-O proxy Service (LoadBalancer) é gerenciado pelo subchart `kic` (kong/ingress)
-sob kic.gateway.proxy.type. Configurações em values.yaml.
-*/}}

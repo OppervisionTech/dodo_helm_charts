@@ -1,0 +1,73 @@
+# Reference RBAC manifest for AegisOps remediation credentials
+# ===================================================================
+#
+# NOT a Helm template: nothing in this repo renders or installs it. This
+# file is documentation the customer downloads and applies to THEIR OWN
+# cluster with their own kubectl access, then pastes the resulting
+# kubeconfig into the AegisOps dashboard (Integrations > Kubernetes). We never touch the customer's cluster directly.
+#
+# The remediation executor is the only thing that ever calls these
+# permissions:
+#   - rolling_restart/scale: patch on deployments
+#   - node_drain: patch on nodes (cordon) + create on pods/eviction
+#   - rollback: patch on deployments (same as rolling_restart)
+#   - config_patch: patch on configmaps
+#   - all of the above: get/list/watch on pods, to find what to touch
+#
+# NOT granted here, deliberately: delete on anything, RBAC/secrets access,
+# any verb beyond what's listed above. If a future executor needs a new
+# verb, extend this file and the ClusterRole together — never widen with
+# cluster-admin as a shortcut.
+#
+# Usage:
+#   1. kubectl apply -f rbac-reference.yaml
+#   2. kubectl create token dodo-remediation -n dodo-remediation --duration=87600h
+#      (or, for a long-lived token compatible with older clusters, create a
+#      Secret of type kubernetes.io/service-account-token bound to this SA)
+#   3. Build a kubeconfig using that token + your cluster's API server URL
+#      and CA data, and paste it into the dashboard.
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dodo-remediation
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dodo-remediation
+  namespace: dodo-remediation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dodo-remediation
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dodo-remediation
+subjects:
+  - kind: ServiceAccount
+    name: dodo-remediation
+    namespace: dodo-remediation
+roleRef:
+  kind: ClusterRole
+  name: dodo-remediation
+  apiGroup: rbac.authorization.k8s.io
