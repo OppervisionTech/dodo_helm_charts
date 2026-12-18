@@ -218,14 +218,14 @@
   - Os objetos do RBAC são iguais pelo `yq` (Namespace, ServiceAccount, ClusterRole, ClusterRoleBinding).
   - O teste do link no dashboard (`ac73b53`) e a mudança (`c6228ff`) ainda não rodaram: falta `node_modules` da `develop` (ver Q5).
   - O HTTP 200 do link só pode ser conferido depois do merge.
-- **AC8:** `kustomize build` idêntico nos 20 apps de `clusters/staging/apps`; `make validate` do `dodo_gitops` ok.
+- **AC8:** `kustomize build` idêntico nos 20 apps de `clusters/staging/apps`; `make validate` do `dodo_gitops` ok. Depois do merge do `dodo_gitops` #98 (2026-12-18, `7dc11fb`), todas as Kustomizations do Flux aplicaram a revisão e estão `Ready` (a `arc-runners` já estava suspensa).
 - **AC4:** o `security-scan` deixou de engolir erro de render (`|| true`): um chart que não renderiza falha o job. Os achados do kubesec continuam só como aviso, como antes.
-- **AC9:** a varredura das branches `develop` e `staging` dos 49 repos (Situação atual) não achou chamada. Repito antes do merge do `dodo_devops_templates`.
+- **AC9:** repetida em 2026-12-18, antes do merge do `dodo_devops_templates` #8: nos 49 repos não arquivados, branches `develop` e `staging`, nenhum arquivo de `.github/workflows/` (inclusive os `.disabled`) cita os três workflows removidos. #8 mergeado (`023514e`).
 - **PRs** (Gate 3 aprovado em 2026-12-17; tag `service-charts-final` no GitHub):
   - `dodo_helm_charts` #86 (este repo);
   - `dodo_dashboard` #183 (`ac73b53`, `c6228ff`), depois do #86;
-  - `dodo_gitops` #98 (`af8882a`);
-  - `dodo_devops_templates` #8 (`bd744d5`, `ff4c701`);
+  - `dodo_gitops` #98 (`af8882a`), mergeado em 2026-12-18;
+  - `dodo_devops_templates` #8 (`bd744d5`, `ff4c701`), mergeado em 2026-12-18;
   - `dodo_product` #2 (`6b4eafb`);
   - `dodo_wiki` #2 (`eec182d`, `3bda471`, `dce4601`).
 
