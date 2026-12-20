@@ -96,10 +96,13 @@ spec:
             - name: sys
               mountPath: /host/sys
               readOnly: true
+            {{- if .Values.agent.collectors.logs.enabled }}
+            # The logs collector tails /host/var/log/containers (symlinks to
+            # /var/log/pods). No other collector reads /var/log, and as root
+            # the agent would read the logs of every pod on the node.
             - name: varlog
               mountPath: /host/var/log
               readOnly: true
-            {{- if .Values.agent.collectors.logs.enabled }}
             {{- if $logs.mountDockerContainers }}
             - name: dockercontainers
               mountPath: /var/lib/docker/containers
@@ -185,11 +188,11 @@ spec:
           hostPath:
             path: /sys
             type: Directory
+        {{- if .Values.agent.collectors.logs.enabled }}
         - name: varlog
           hostPath:
             path: /var/log
             type: Directory
-        {{- if .Values.agent.collectors.logs.enabled }}
         {{- if $logs.mountDockerContainers }}
         - name: dockercontainers
           hostPath:

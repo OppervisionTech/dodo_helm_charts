@@ -70,3 +70,43 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: '^agent\.collectors\.logs\.mountDockerContainers must be a boolean'
+
+  # OYJl7sUU: /var/log of the node is mounted only for the logs collector,
+  # the one reader of /host/var/log. As root the agent would read the logs of
+  # every pod on the node, whatever the collectors turned on.
+  - it: mounts no /var/log of the node without the logs collector
+    template: templates/daemonset.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "varlog")]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "varlog")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.hostPath.path == "/var/log")]
+
+  - it: mounts /var/log of the node read-only with the logs collector
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: varlog
+            hostPath:
+              path: /var/log
+              type: Directory
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: varlog
+            mountPath: /host/var/log
+            readOnly: true
+
+  - it: mounts no /var/log of the node when privileged without the logs collector
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "varlog")]
