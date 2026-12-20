@@ -16,10 +16,9 @@ templates:
   - templates/configmap.yaml
 tests:
   # AC3: one init container, whatever the identity, buffer and logs settings.
-  - it: keeps one init container with the three mounts with a pvc buffer, logs and no machine-id
+  - it: keeps one init container with the three mounts with logs and no machine-id
     template: templates/daemonset.yaml
     set:
-      buffer.type: pvc
       identity.mountHostMachineId: false
       agent.collectors.logs.enabled: true
     asserts:

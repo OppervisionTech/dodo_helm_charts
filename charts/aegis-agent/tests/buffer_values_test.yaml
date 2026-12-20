@@ -1,0 +1,135 @@
+# The buffer values do what they say or the render refuses them (HU290 B2 and
+# B3). The node path of the buffer is fixed at /var/lib/aegis-agent: a custom
+# buffer.hostPath used to be ignored in silence, and buffer.type: pvc named a
+# claim that the chart never created.
+suite: aegis-agent buffer values
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  - it: mounts the buffer on the fixed node path with the defaults
+    template: templates/daemonset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: buffer
+            hostPath:
+              path: /var/lib/aegis-agent
+              type: DirectoryOrCreate
+
+  # --reuse-values from 0.7.0 and older, and the environment files, carry the
+  # old default: it changes nothing, so it keeps working.
+  - it: accepts the old default of buffer.hostPath
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /var/lib/aegis-agent/buffer
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: buffer
+            hostPath:
+              path: /var/lib/aegis-agent
+              type: DirectoryOrCreate
+
+  - it: accepts the fixed path itself
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /var/lib/aegis-agent
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: refuses buffer.type pvc with a clear message
+    template: templates/daemonset.yaml
+    set:
+      buffer.type: pvc
+    asserts:
+      - failedTemplate:
+          errorPattern: 'buffer\.type must be hostPath, got "pvc" \(string\)\. A pvc buffer is not supported'
+
+  - it: refuses an unknown buffer.type
+    template: templates/daemonset.yaml
+    set:
+      buffer.type: emptyDir
+    asserts:
+      - failedTemplate:
+          errorPattern: 'buffer\.type must be hostPath, got "emptyDir"'
+
+  - it: refuses a buffer.type that is not text
+    template: templates/daemonset.yaml
+    set:
+      buffer.type: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'buffer\.type must be hostPath, got true \(bool\)'
+
+  - it: refuses a buffer that is not a map
+    template: templates/daemonset.yaml
+    set:
+      buffer: hostPath
+    asserts:
+      - failedTemplate:
+          errorPattern: 'buffer must be a map with type: hostPath, got "hostPath" \(string\)'
+
+  # A parent of another hostPath, a writable one, is the symlink swap of the
+  # HU290 review; every path that is not the fixed one fails the same way.
+  - it: refuses buffer.hostPath on a parent of other hostPaths (/)
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /
+    asserts: &cannotMove
+      - failedTemplate:
+          errorPattern: 'buffer\.hostPath cannot move the buffer: the node path is fixed at /var/lib/aegis-agent'
+
+  - it: refuses buffer.hostPath /var
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /var
+    asserts: *cannotMove
+
+  - it: refuses buffer.hostPath /var/lib
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /var/lib
+    asserts: *cannotMove
+
+  - it: refuses buffer.hostPath /var/log
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /var/log
+    asserts: *cannotMove
+
+  - it: refuses a non-canonical buffer.hostPath (//)
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /var/lib//aegis-agent
+    asserts: *cannotMove
+
+  - it: refuses a non-canonical buffer.hostPath (/./)
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /var/lib/./aegis-agent
+    asserts: *cannotMove
+
+  - it: refuses a buffer.hostPath inside the identity directory
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: /var/lib/aegis-agent-identity/buffer
+    asserts: *cannotMove
+
+  - it: refuses a buffer.hostPath that is not text
+    template: templates/daemonset.yaml
+    set:
+      buffer.hostPath: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: 'buffer\.hostPath cannot move the buffer: .* got 5 \(float64\)'
+
+  - it: refuses the writable buffer next to the privileged mode too
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+      buffer.hostPath: /var
+    asserts: *cannotMove

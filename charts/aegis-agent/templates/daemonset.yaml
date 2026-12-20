@@ -1,4 +1,5 @@
 {{- include "aegis-agent.booleanGuards" . -}}
+{{- include "aegis-agent.bufferGuards" . -}}
 {{- $logs := .Values.agent.collectors.logs -}}
 apiVersion: apps/v1
 kind: DaemonSet
@@ -215,15 +216,11 @@ spec:
           hostPath:
             path: /var/lib/aegis-agent-identity
             type: DirectoryOrCreate
+        # Fixed node path, see aegis-agent.bufferGuards.
         - name: buffer
-          {{- if eq .Values.buffer.type "hostPath" }}
           hostPath:
             path: /var/lib/aegis-agent
             type: DirectoryOrCreate
-          {{- else }}
-          persistentVolumeClaim:
-            claimName: {{ include "aegis.fullname" . }}-buffer
-          {{- end }}
         {{- if not .Values.agent.privileged }}
         # Mounted over the service account token path of the prepare-state
         # init container, so it runs without an API token.

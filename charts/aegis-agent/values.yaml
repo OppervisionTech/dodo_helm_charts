@@ -240,13 +240,13 @@ enrollment:
 identity:
   mountHostMachineId: true
 
-# Buffer storage
+# Buffer storage: always hostPath, at the fixed node path /var/lib/aegis-agent
+# (state and buffer; the host identity has its own sibling directory). The
+# render refuses buffer.type: pvc (the chart creates no claim, and one claim
+# cannot serve every pod of a DaemonSet) and any buffer.hostPath that is not
+# the old default; remove it from your values files (0.8.0).
 buffer:
-  type: hostPath  # hostPath or pvc
-  hostPath: /var/lib/aegis-agent/buffer
-  pvc:
-    storageClass: ""
-    size: 1Gi
+  type: hostPath
 
 # DaemonSet update strategy
 updateStrategy:

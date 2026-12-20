@@ -114,31 +114,16 @@ tests:
       identity.mountHostMachineId: true
     asserts: *identity
 
-  # AC3 and SAC1: the identity never follows the buffer onto a PVC
-  - it: keeps the host identity on a hostPath when the buffer is a PVC
+  # AC3 and SAC1: the identity never follows the buffer onto a PVC. Since
+  # 0.8.0 there is no PVC buffer: the render refuses it (buffer_values_test.yaml).
+  - it: refuses a PVC buffer, so the identity can never follow it
     template: templates/daemonset.yaml
     set:
       buffer.type: pvc
       identity.mountHostMachineId: false
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].volumeMounts
-          content:
-            name: host-identity
-            mountPath: /var/lib/aegis
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: host-identity
-            hostPath:
-              path: /var/lib/aegis-agent-identity
-              type: DirectoryOrCreate
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: buffer
-            persistentVolumeClaim:
-              claimName: RELEASE-NAME-aegis-agent-buffer
+      - failedTemplate:
+          errorPattern: 'buffer\.type must be hostPath'
 
   # AC3: the environment values files
   - it: keeps the host identity volume with the staging values
@@ -230,7 +215,9 @@ tests:
       - notExists:
           path: spec.template.spec.initContainers
 
-  # SAC3: no value moves the node path
+  # SAC3: no value moves the node path. Names and namespaces do not, and a
+  # buffer.hostPath that is not the old default is refused (0.8.0, see
+  # buffer_values_test.yaml) instead of being ignored in silence.
   - it: keeps the node path fixed whatever the other paths and names are
     template: templates/daemonset.yaml
     release:
@@ -239,7 +226,6 @@ tests:
     set:
       nameOverride: renamed
       fullnameOverride: fully-renamed
-      buffer.hostPath: /etc
       agent.bufferPath: /etc/aegis-buffer
       identity.mountHostMachineId: false
     asserts: *identity

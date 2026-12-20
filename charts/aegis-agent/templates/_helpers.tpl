@@ -155,6 +155,38 @@ the same treatment as in the pod security context.
 
 {{/*
 ----------------------------------------------------------------------
+aegis-agent.bufferGuards — Fails the render when the buffer values promise
+what the chart does not do (HU290 B2 and B3).
+- buffer.type is hostPath only. A pvc buffer named a claim that the chart
+  never created, and one claim cannot serve every pod of a DaemonSet.
+- The node path of the buffer is fixed at /var/lib/aegis-agent (see
+  host-identity in daemonset.yaml: it is a sibling of the identity
+  directory, never a parent of another hostPath). buffer.hostPath was read
+  by no template, so a custom path was silently ignored. It is now refused
+  unless it is the old default, which every existing release carries and
+  which changes nothing: /var/lib/aegis-agent/buffer is the directory
+  inside the fixed mount. Refusing a path that would move the mount also
+  keeps an operator from pointing the writable buffer at a parent of
+  another hostPath (/, /var, /var/lib, /var/log), where the container could
+  swap a directory for a symlink that the kubelet follows on the next start.
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis-agent.bufferGuards" -}}
+{{- $buffer := .Values.buffer -}}
+{{- if not (kindIs "map" $buffer) -}}
+{{- fail (printf "buffer must be a map with type: hostPath, got %s" (include "aegis-agent.shownValue" $buffer)) -}}
+{{- end -}}
+{{- if not (and (kindIs "string" $buffer.type) (eq $buffer.type "hostPath")) -}}
+{{- fail (printf "buffer.type must be hostPath, got %s. A pvc buffer is not supported: the chart creates no PersistentVolumeClaim, and a DaemonSet cannot share one claim among its pods. Keep the default (hostPath); the buffer lives under /var/lib/aegis-agent on each node." (include "aegis-agent.shownValue" $buffer.type)) -}}
+{{- end -}}
+{{- $path := $buffer.hostPath -}}
+{{- if not (or (kindIs "invalid" $path) (and (kindIs "string" $path) (has $path (list "/var/lib/aegis-agent" "/var/lib/aegis-agent/buffer")))) -}}
+{{- fail (printf "buffer.hostPath cannot move the buffer: the node path is fixed at /var/lib/aegis-agent, got %s. The value was never read by the chart; remove it. A writable hostPath that is a parent of another hostPath (/, /var, /var/lib, /var/log) would let the container swap a directory for a symlink that the kubelet follows." (include "aegis-agent.shownValue" $path)) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
 aegis-agent.stateInitImage — repository[:tag][@digest] of the
 prepare-state init container, from .Values.stateInit.image.
 ----------------------------------------------------------------------
