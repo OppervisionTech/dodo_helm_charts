@@ -122,10 +122,6 @@ tests:
               hostPath:
                 path: /sys
                 type: Directory
-            - name: varlog
-              hostPath:
-                path: /var/log
-                type: Directory
             - name: host-identity
               hostPath:
                 path: /var/lib/aegis-agent-identity
@@ -146,12 +142,11 @@ tests:
             - name: proc
               mountPath: /host/proc
               readOnly: true
+              recursiveReadOnly: IfPossible
             - name: sys
               mountPath: /host/sys
               readOnly: true
-            - name: varlog
-              mountPath: /host/var/log
-              readOnly: true
+              recursiveReadOnly: IfPossible
             - name: buffer
               mountPath: /var/lib/aegis-agent
             - name: host-identity
@@ -196,10 +191,6 @@ tests:
               hostPath:
                 path: /sys
                 type: Directory
-            - name: varlog
-              hostPath:
-                path: /var/log
-                type: Directory
             - name: machine-id
               hostPath:
                 path: /etc/machine-id
@@ -224,12 +215,11 @@ tests:
             - name: proc
               mountPath: /host/proc
               readOnly: true
+              recursiveReadOnly: IfPossible
             - name: sys
               mountPath: /host/sys
               readOnly: true
-            - name: varlog
-              mountPath: /host/var/log
-              readOnly: true
+              recursiveReadOnly: IfPossible
             - name: buffer
               mountPath: /var/lib/aegis-agent
             - name: host-identity
@@ -281,10 +271,6 @@ tests:
               hostPath:
                 path: /sys
                 type: Directory
-            - name: varlog
-              hostPath:
-                path: /var/log
-                type: Directory
             - name: host-identity
               hostPath:
                 path: /var/lib/aegis-agent-identity
@@ -334,10 +320,6 @@ tests:
             - name: sys
               hostPath:
                 path: /sys
-                type: Directory
-            - name: varlog
-              hostPath:
-                path: /var/log
                 type: Directory
             - name: machine-id
               hostPath:

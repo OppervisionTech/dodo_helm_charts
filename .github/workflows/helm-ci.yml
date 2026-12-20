@@ -54,14 +54,17 @@ jobs:
         with:
           version: v3.17.0
       - name: Helm lint all charts
+        # scripts/helm-lint.sh also fails on a `fail` hit with the default
+        # values: helm lint logs it as INFO and exits 0.
         run: |
+          charts=()
           for chart in charts/*/; do
             if [ -f "$chart/Chart.yaml" ]; then
-              echo "--- Linting $chart ---"
               helm dependency build "$chart" 2>/dev/null || true
-              helm lint "$chart"
+              charts+=("$chart")
             fi
           done
+          ./scripts/helm-lint.sh "${charts[@]}"
 
   template:
     runs-on: ubuntu-latest

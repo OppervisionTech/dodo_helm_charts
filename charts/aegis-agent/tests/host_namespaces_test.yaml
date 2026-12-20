@@ -1,0 +1,176 @@
+# hostPID and hostNetwork (6cQVpQWz). Measured on Kubernetes 1.33 with the
+# non-privileged uid 61000: without them the agent sees the pod (5 processes,
+# eth0 and lo); with them it sees the node (processes, interfaces), but not
+# /proc/<pid>/exe, environ and fd of other users' processes. Both are off by
+# default: hostNetwork makes NetworkPolicy inert for the pod, and hostPID
+# brings the command lines of every workload on the node to the agent.
+suite: aegis-agent host namespaces
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  - it: uses the pod namespaces by default
+    template: templates/daemonset.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.hostPID
+      - notExists:
+          path: spec.template.spec.hostNetwork
+      - notExists:
+          path: spec.template.spec.dnsPolicy
+
+  - it: listens on all interfaces of the pod by default and probes the pod IP
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  listen: "0\.0\.0\.0:9090"$'
+        template: templates/configmap.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.host
+        template: templates/daemonset.yaml
+
+  - it: shares the node's processes with hostPID
+    template: templates/daemonset.yaml
+    set:
+      agent.hostPID: true
+    asserts:
+      - equal:
+          path: spec.template.spec.hostPID
+          value: true
+      - notExists:
+          path: spec.template.spec.hostNetwork
+
+  - it: shares the node's network with hostNetwork, with cluster DNS
+    template: templates/daemonset.yaml
+    set:
+      agent.hostNetwork: true
+    asserts:
+      - equal:
+          path: spec.template.spec.hostNetwork
+          value: true
+      - equal:
+          path: spec.template.spec.dnsPolicy
+          value: ClusterFirstWithHostNet
+      - notExists:
+          path: spec.template.spec.hostPID
+
+  # On the host network 0.0.0.0 would be every interface of the node, with
+  # /healthz and the metrics open to the node's network.
+  - it: moves the probe server to loopback and the probes with it on the host network
+    set:
+      agent.hostNetwork: true
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  listen: "127\.0\.0\.1:9090"$'
+        template: templates/configmap.yaml
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            host: 127.0.0.1
+            path: /healthz
+            port: http
+        template: templates/daemonset.yaml
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            host: 127.0.0.1
+            path: /readyz
+            port: http
+        template: templates/daemonset.yaml
+
+  - it: follows agent.port on loopback
+    set:
+      agent.hostNetwork: true
+      agent.port: 9191
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  listen: "127\.0\.0\.1:9191"$'
+        template: templates/configmap.yaml
+
+  - it: takes both together, privileged or not
+    template: templates/daemonset.yaml
+    set:
+      agent.hostPID: true
+      agent.hostNetwork: true
+      agent.privileged: true
+    asserts:
+      - equal:
+          path: spec.template.spec.hostPID
+          value: true
+      - equal:
+          path: spec.template.spec.hostNetwork
+          value: true
+
+  - it: keeps the non-privileged context with both on
+    template: templates/daemonset.yaml
+    set:
+      agent.hostPID: true
+      agent.hostNetwork: true
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 61000
+      - notExists:
+          path: spec.template.spec.containers[0].securityContext.privileged
+
+  - it: refuses hostNetwork with a grpc probe, which takes no host
+    template: templates/daemonset.yaml
+    set:
+      agent.hostNetwork: true
+      health.type: grpc
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.hostNetwork needs health\.type http, got "grpc" \(string\)'
+
+  - it: refuses hostNetwork with a tcp probe
+    template: templates/daemonset.yaml
+    set:
+      agent.hostNetwork: true
+      health.type: tcp
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.hostNetwork needs health\.type http'
+
+  - it: accepts hostNetwork with no probes at all
+    template: templates/daemonset.yaml
+    set:
+      agent.hostNetwork: true
+      agent.disableHealthChecks: true
+      health.type: grpc
+    asserts:
+      - equal:
+          path: spec.template.spec.hostNetwork
+          value: true
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+
+  # Booleans: a text turns nothing on and nothing off, the render stops.
+  - it: refuses hostPID as text
+    template: templates/daemonset.yaml
+    set:
+      agent.hostPID: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.hostPID must be a boolean'
+
+  - it: refuses hostNetwork as a number
+    template: templates/daemonset.yaml
+    set:
+      agent.hostNetwork: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.hostNetwork must be a boolean'
+
+  # --reuse-values from 0.7.0 does not bring the keys: left out is false.
+  - it: leaves both off when the keys are missing from the values
+    template: templates/daemonset.yaml
+    set:
+      agent.hostPID: null
+      agent.hostNetwork: null
+    asserts:
+      - notExists:
+          path: spec.template.spec.hostPID
+      - notExists:
+          path: spec.template.spec.hostNetwork

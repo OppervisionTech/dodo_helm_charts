@@ -1,4 +1,6 @@
 {{- include "aegis-agent.booleanGuards" . -}}
+{{- include "aegis-agent.bufferGuards" . -}}
+{{- include "aegis-agent.hostNamespaceGuards" . -}}
 {{- $logs := .Values.agent.collectors.logs -}}
 apiVersion: apps/v1
 kind: DaemonSet
@@ -34,6 +36,16 @@ spec:
       {{- if and .Values.serviceAccount.create .Values.agent.collectors.kubernetes }}
       # The kubernetes collector reads the cluster API with this token.
       automountServiceAccountToken: true
+      {{- end }}
+      {{- if .Values.agent.hostPID }}
+      # The node's processes, see agent.hostPID in values.yaml.
+      hostPID: true
+      {{- end }}
+      {{- if .Values.agent.hostNetwork }}
+      # The node's interfaces and connections, see agent.hostNetwork in
+      # values.yaml. NetworkPolicy does not apply to a pod on the host network.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
       {{- end }}
       {{- if .Values.agent.privileged }}
       securityContext:
@@ -75,7 +87,12 @@ spec:
               containerPort: {{ .Values.agent.port }}
               protocol: TCP
           {{- if not .Values.agent.disableHealthChecks }}
+          {{- if .Values.agent.hostNetwork }}
+          {{- /* The probe server listens on 127.0.0.1 here (configmap.yaml): the probes go there. */}}
+          {{- include "aegis.healthCheck" . | replace "  httpGet:\n" "  httpGet:\n    host: 127.0.0.1\n" | nindent 10 }}
+          {{- else }}
           {{- include "aegis.healthCheck" . | nindent 10 }}
+          {{- end }}
           {{- end }}
           {{- include "aegis.resourceLimits" . | nindent 10 }}
           {{- if .Values.agent.privileged }}
@@ -85,6 +102,13 @@ spec:
           {{- else }}
           {{- include "aegis.containerSecurityContext" . | nindent 10 }}
           {{- end }}
+          # recursiveReadOnly: IfPossible makes the submounts of the host
+          # directories read-only too (cgroup2 under /host/sys, tracefs,
+          # debugfs, binfmt_misc), which readOnly alone does not. It needs
+          # Kubernetes 1.33 (GA; 1.31 and 1.32 behind a default-on beta gate)
+          # and a runtime that supports it (containerd 2.0 or newer with
+          # runc 1.1 or newer; CRI-O 1.30 or newer). Where either is missing
+          # the mount stays read-only, as before, and the pod still starts.
           volumeMounts:
             - name: config
               mountPath: /etc/aegis
@@ -92,21 +116,29 @@ spec:
             - name: proc
               mountPath: /host/proc
               readOnly: true
+              recursiveReadOnly: IfPossible
             - name: sys
               mountPath: /host/sys
               readOnly: true
+              recursiveReadOnly: IfPossible
+            {{- if .Values.agent.collectors.logs.enabled }}
+            # The logs collector tails /host/var/log/containers (symlinks to
+            # /var/log/pods). No other collector reads /var/log, and as root
+            # the agent would read the logs of every pod on the node.
             - name: varlog
               mountPath: /host/var/log
               readOnly: true
-            {{- if .Values.agent.collectors.logs.enabled }}
+              recursiveReadOnly: IfPossible
             {{- if $logs.mountDockerContainers }}
             - name: dockercontainers
               mountPath: /var/lib/docker/containers
               readOnly: true
+              recursiveReadOnly: IfPossible
             {{- end }}
             - name: varlogpods
               mountPath: /var/log/pods
               readOnly: true
+              recursiveReadOnly: IfPossible
             {{- end }}
             # Mount the parent dir so agent-id, buffer, and self-enrolled certs
             # (see apiKey.secretName in values.yaml) are all writable
@@ -184,11 +216,11 @@ spec:
           hostPath:
             path: /sys
             type: Directory
+        {{- if .Values.agent.collectors.logs.enabled }}
         - name: varlog
           hostPath:
             path: /var/log
             type: Directory
-        {{- if .Values.agent.collectors.logs.enabled }}
         {{- if $logs.mountDockerContainers }}
         - name: dockercontainers
           hostPath:
@@ -215,15 +247,11 @@ spec:
           hostPath:
             path: /var/lib/aegis-agent-identity
             type: DirectoryOrCreate
+        # Fixed node path, see aegis-agent.bufferGuards.
         - name: buffer
-          {{- if eq .Values.buffer.type "hostPath" }}
           hostPath:
             path: /var/lib/aegis-agent
             type: DirectoryOrCreate
-          {{- else }}
-          persistentVolumeClaim:
-            claimName: {{ include "aegis.fullname" . }}-buffer
-          {{- end }}
         {{- if not .Values.agent.privileged }}
         # Mounted over the service account token path of the prepare-state
         # init container, so it runs without an API token.

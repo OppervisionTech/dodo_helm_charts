@@ -1,0 +1,5 @@
+apiVersion: v2
+name: fail-probe
+description: Fixture for scripts/helm-lint.sh. Its template calls fail with the default values, which helm lint reports as INFO and still exits 0.
+type: application
+version: 0.1.0
