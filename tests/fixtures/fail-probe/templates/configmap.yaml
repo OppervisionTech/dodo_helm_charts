@@ -1,0 +1,7 @@
+{{- if not .Values.required }}
+{{- fail "required is empty: the render of this fixture must stop" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fail-probe

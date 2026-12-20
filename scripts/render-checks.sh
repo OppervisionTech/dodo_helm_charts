@@ -1329,6 +1329,24 @@ expect_render "probe: runAsNonRoot true still renders" "${PROBE}" \
 expect_render "probe: runAsNonRoot false still renders" "${PROBE}" \
   '^ +runAsNonRoot: false$' --set podSecurityContext.runAsNonRoot=false --set podSecurityContext.runAsUser=1000
 
+# helm lint logs a `fail` of the default values as INFO and exits 0 (zhoP6cXS):
+# scripts/helm-lint.sh must refuse that, and accept the real charts.
+if lint_out=$(scripts/helm-lint.sh tests/fixtures/fail-probe 2>&1); then
+  out="${lint_out}"
+  ko "lint: a chart whose defaults hit fail is refused" "helm-lint.sh exited 0"
+elif printf '%s\n' "${lint_out}" | grep -q 'a template calls fail'; then
+  ok "lint: a chart whose defaults hit fail is refused"
+else
+  out="${lint_out}"
+  ko "lint: a chart whose defaults hit fail is refused" "failed without the expected message"
+fi
+if lint_out=$(scripts/helm-lint.sh charts/aegis-agent tests/fixtures/library-probe 2>&1); then
+  ok "lint: the real charts pass"
+else
+  out="${lint_out}"
+  ko "lint: the real charts pass" "helm-lint.sh failed"
+fi
+
 if [ "${fails}" -gt 0 ]; then
   echo "${fails} render check(s) failed"
   exit 1
