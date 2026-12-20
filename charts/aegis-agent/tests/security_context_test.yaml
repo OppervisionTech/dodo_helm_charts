@@ -142,9 +142,11 @@ tests:
             - name: proc
               mountPath: /host/proc
               readOnly: true
+              recursiveReadOnly: IfPossible
             - name: sys
               mountPath: /host/sys
               readOnly: true
+              recursiveReadOnly: IfPossible
             - name: buffer
               mountPath: /var/lib/aegis-agent
             - name: host-identity
@@ -213,9 +215,11 @@ tests:
             - name: proc
               mountPath: /host/proc
               readOnly: true
+              recursiveReadOnly: IfPossible
             - name: sys
               mountPath: /host/sys
               readOnly: true
+              recursiveReadOnly: IfPossible
             - name: buffer
               mountPath: /var/lib/aegis-agent
             - name: host-identity

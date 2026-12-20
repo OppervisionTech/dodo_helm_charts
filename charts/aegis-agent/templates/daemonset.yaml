@@ -86,6 +86,13 @@ spec:
           {{- else }}
           {{- include "aegis.containerSecurityContext" . | nindent 10 }}
           {{- end }}
+          # recursiveReadOnly: IfPossible makes the submounts of the host
+          # directories read-only too (cgroup2 under /host/sys, tracefs,
+          # debugfs, binfmt_misc), which readOnly alone does not. It needs
+          # Kubernetes 1.33 (GA; 1.31 and 1.32 behind a default-on beta gate)
+          # and a runtime that supports it (containerd 2.0 or newer with
+          # runc 1.1 or newer; CRI-O 1.30 or newer). Where either is missing
+          # the mount stays read-only, as before, and the pod still starts.
           volumeMounts:
             - name: config
               mountPath: /etc/aegis
@@ -93,9 +100,11 @@ spec:
             - name: proc
               mountPath: /host/proc
               readOnly: true
+              recursiveReadOnly: IfPossible
             - name: sys
               mountPath: /host/sys
               readOnly: true
+              recursiveReadOnly: IfPossible
             {{- if .Values.agent.collectors.logs.enabled }}
             # The logs collector tails /host/var/log/containers (symlinks to
             # /var/log/pods). No other collector reads /var/log, and as root
@@ -103,14 +112,17 @@ spec:
             - name: varlog
               mountPath: /host/var/log
               readOnly: true
+              recursiveReadOnly: IfPossible
             {{- if $logs.mountDockerContainers }}
             - name: dockercontainers
               mountPath: /var/lib/docker/containers
               readOnly: true
+              recursiveReadOnly: IfPossible
             {{- end }}
             - name: varlogpods
               mountPath: /var/log/pods
               readOnly: true
+              recursiveReadOnly: IfPossible
             {{- end }}
             # Mount the parent dir so agent-id, buffer, and self-enrolled certs
             # (see apiKey.secretName in values.yaml) are all writable

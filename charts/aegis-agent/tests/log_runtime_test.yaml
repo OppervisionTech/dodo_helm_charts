@@ -25,6 +25,7 @@ tests:
             name: varlogpods
             mountPath: /var/log/pods
             readOnly: true
+            recursiveReadOnly: IfPossible
 
   - it: follows Docker log symlinks through both read-only mounts
     template: templates/daemonset.yaml
@@ -45,12 +46,14 @@ tests:
             name: dockercontainers
             mountPath: /var/lib/docker/containers
             readOnly: true
+            recursiveReadOnly: IfPossible
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
             name: varlogpods
             mountPath: /var/log/pods
             readOnly: true
+            recursiveReadOnly: IfPossible
 
   - it: mounts neither runtime directory when collection is disabled
     template: templates/daemonset.yaml
@@ -102,6 +105,7 @@ tests:
             name: varlog
             mountPath: /host/var/log
             readOnly: true
+            recursiveReadOnly: IfPossible
 
   - it: mounts no /var/log of the node when privileged without the logs collector
     template: templates/daemonset.yaml

@@ -1,0 +1,78 @@
+# The directories of the node are read-only down to their submounts (gng5n3mM).
+# readOnly alone is not recursive: cgroup2 under /host/sys, tracefs, debugfs
+# and binfmt_misc stay writable, and with group 0 (logs collector) the
+# sysfs files that are 0220 root:root are writable by the group.
+# recursiveReadOnly: IfPossible falls back to the old behavior where the
+# cluster or the runtime does not support it, so the pod still starts.
+suite: aegis-agent recursive read-only host mounts
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  - it: makes /proc and /sys of the node read-only down to the submounts
+    template: templates/daemonset.yaml
+    asserts: &procSys
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: proc
+            mountPath: /host/proc
+            readOnly: true
+            recursiveReadOnly: IfPossible
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: sys
+            mountPath: /host/sys
+            readOnly: true
+            recursiveReadOnly: IfPossible
+
+  - it: makes the same mounts recursive read-only when privileged
+    template: templates/daemonset.yaml
+    set:
+      agent.privileged: true
+    asserts: *procSys
+
+  - it: makes the log mounts recursive read-only too
+    template: templates/daemonset.yaml
+    set:
+      agent.collectors.logs.enabled: true
+      agent.collectors.logs.mountDockerContainers: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: varlog
+            mountPath: /host/var/log
+            readOnly: true
+            recursiveReadOnly: IfPossible
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: varlogpods
+            mountPath: /var/log/pods
+            readOnly: true
+            recursiveReadOnly: IfPossible
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: dockercontainers
+            mountPath: /var/lib/docker/containers
+            readOnly: true
+            recursiveReadOnly: IfPossible
+
+  # The writable mounts take no such field: it only applies to read-only
+  # mounts, and Kubernetes refuses it on a writable one.
+  - it: puts the field on no writable mount
+    template: templates/daemonset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "buffer")]
+          value:
+            name: buffer
+            mountPath: /var/lib/aegis-agent
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "host-identity")]
+          value:
+            name: host-identity
+            mountPath: /var/lib/aegis
