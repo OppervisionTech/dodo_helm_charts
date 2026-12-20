@@ -23,7 +23,9 @@ helpers read.
   values that are not booleans.
 - $optional may be left out, which means false:
   agent.collectors.logs.mountDockerContainers (#76; --reuse-values from
-  0.4.x does not bring it). A null from --set leaves it out too.
+  0.4.x does not bring it), agent.hostPID and agent.hostNetwork (0.8.0;
+  --reuse-values from 0.7.0 does not bring them). A null from --set leaves
+  them out too.
 - $nullable may be left out or null: podSecurityContext.runAsNonRoot, which
   the library then makes true (HU293). Any other value fails here, before
   the library, whose message would print the whole value. A parent that is
@@ -33,7 +35,7 @@ helpers read.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis-agent.booleanGuards" -}}
-{{- $optional := list "agent.collectors.logs.mountDockerContainers" -}}
+{{- $optional := list "agent.collectors.logs.mountDockerContainers" "agent.hostPID" "agent.hostNetwork" -}}
 {{- $nullable := list "podSecurityContext.runAsNonRoot" -}}
 {{- range $path := list
       "serviceAccount.create"
@@ -49,6 +51,8 @@ helpers read.
       "agent.collectors.logs.enabled"
       "agent.collectors.logs.mountDockerContainers"
       "agent.privileged"
+      "agent.hostPID"
+      "agent.hostNetwork"
       "agent.disableHealthChecks"
       "workflows.allowScripts"
       "workflows.createNamespaces"
@@ -182,6 +186,28 @@ what the chart does not do (HU290 B2 and B3).
 {{- $path := $buffer.hostPath -}}
 {{- if not (or (kindIs "invalid" $path) (and (kindIs "string" $path) (has $path (list "/var/lib/aegis-agent" "/var/lib/aegis-agent/buffer")))) -}}
 {{- fail (printf "buffer.hostPath cannot move the buffer: the node path is fixed at /var/lib/aegis-agent, got %s. The value was never read by the chart; remove it. A writable hostPath that is a parent of another hostPath (/, /var, /var/lib, /var/log) would let the container swap a directory for a symlink that the kubelet follows." (include "aegis-agent.shownValue" $path)) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+----------------------------------------------------------------------
+aegis-agent.hostNamespaceGuards — Fails the render when hostNetwork is on
+with settings that cannot work there (6cQVpQWz).
+In the node's network namespace the probe server listens on 127.0.0.1 and
+the probes go to 127.0.0.1, which only the http probe type supports (grpc
+probes take no host) and which needs the probe port to be free on the node.
+----------------------------------------------------------------------
+*/}}
+{{- define "aegis-agent.hostNamespaceGuards" -}}
+{{- if .Values.agent.hostNetwork -}}
+{{- $health := .Values.health -}}
+{{- $type := "http" -}}
+{{- if kindIs "map" $health -}}
+{{- $type = $health.type | default "http" -}}
+{{- end -}}
+{{- if and (not .Values.agent.disableHealthChecks) (ne (toString $type) "http") -}}
+{{- fail (printf "agent.hostNetwork needs health.type http, got %s: the probes go to 127.0.0.1 on the node, which grpc and tcp probes of this chart cannot do. Set health.type to http or agent.disableHealthChecks to true." (include "aegis-agent.shownValue" $type)) -}}
+{{- end -}}
 {{- end -}}
 {{- end }}
 

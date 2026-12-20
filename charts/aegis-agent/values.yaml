@@ -92,7 +92,9 @@ containerSecurityContext:
 #   copy the whole index (for example with crane copy or skopeo copy --all)
 #   and keep the digest, or set repository, tag and digest to the mirror.
 # - On nodes with SELinux enforcing, or with a buffer PVC on NFS with root
-#   squash, it cannot change the owner, and the pod stays in Init:Error.
+#   squash, it cannot change the owner, and the pod stays in Init:Error. With
+#   SELinux, label /var/lib/aegis-agent and /var/lib/aegis-agent-identity as
+#   container_file_t on the node first (README, "Nós com SELinux enforcing").
 stateInit:
   image:
     repository: docker.io/library/busybox
@@ -148,6 +150,23 @@ agent:
   privileged: false
   # Disable liveness/readiness probes. Set true when the agent binary has no HTTP health endpoint.
   disableHealthChecks: false
+  # What the processes, network and filesystem collectors see (measured on
+  # Kubernetes 1.33, non-privileged uid 61000, no capabilities):
+  # - Both off (the default): the pod's own view, 5 processes, eth0 and lo,
+  #   the pod's mounts. CPU, memory and disk are global anyway.
+  # - hostPID: true: the node's processes (name, command line, state and
+  #   threads are readable by any user). /proc/<pid>/exe, environ and fd of
+  #   other users' processes are not readable without root or SYS_PTRACE, so
+  #   the process behind a listening port stays unknown. Command lines of
+  #   every workload on the node reach the agent: keep redaction_patterns.
+  # - hostNetwork: true: the node's network interfaces and connections. The
+  #   pod uses the node's network namespace, so NetworkPolicy (the chart's
+  #   included) no longer limits its traffic, and the probe server listens on
+  #   127.0.0.1 only (probes go to 127.0.0.1; Prometheus pod scraping does
+  #   not reach it). Needs health.type http and agent.port free on the node.
+  # Booleans, off by default; a missing or null value is false.
+  hostPID: false
+  hostNetwork: false
 
 # Static/pre-provisioned mTLS secret (ca.crt, tls.crt, tls.key). Optional.
 # If set, takes precedence over self-enrollment below and is required for

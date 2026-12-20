@@ -1,5 +1,6 @@
 {{- include "aegis-agent.booleanGuards" . -}}
 {{- include "aegis-agent.bufferGuards" . -}}
+{{- include "aegis-agent.hostNamespaceGuards" . -}}
 {{- $logs := .Values.agent.collectors.logs -}}
 apiVersion: apps/v1
 kind: DaemonSet
@@ -35,6 +36,16 @@ spec:
       {{- if and .Values.serviceAccount.create .Values.agent.collectors.kubernetes }}
       # The kubernetes collector reads the cluster API with this token.
       automountServiceAccountToken: true
+      {{- end }}
+      {{- if .Values.agent.hostPID }}
+      # The node's processes, see agent.hostPID in values.yaml.
+      hostPID: true
+      {{- end }}
+      {{- if .Values.agent.hostNetwork }}
+      # The node's interfaces and connections, see agent.hostNetwork in
+      # values.yaml. NetworkPolicy does not apply to a pod on the host network.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
       {{- end }}
       {{- if .Values.agent.privileged }}
       securityContext:
@@ -76,7 +87,12 @@ spec:
               containerPort: {{ .Values.agent.port }}
               protocol: TCP
           {{- if not .Values.agent.disableHealthChecks }}
+          {{- if .Values.agent.hostNetwork }}
+          {{- /* The probe server listens on 127.0.0.1 here (configmap.yaml): the probes go there. */}}
+          {{- include "aegis.healthCheck" . | replace "  httpGet:\n" "  httpGet:\n    host: 127.0.0.1\n" | nindent 10 }}
+          {{- else }}
           {{- include "aegis.healthCheck" . | nindent 10 }}
+          {{- end }}
           {{- end }}
           {{- include "aegis.resourceLimits" . | nindent 10 }}
           {{- if .Values.agent.privileged }}
