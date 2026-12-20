@@ -95,6 +95,48 @@ dois Secrets, o chart recusa a instalação: ver "Upgrade do `aegis-agent` para
 A imagem default (`image.repository`) já aponta para `enzotrevisan9/dodo-agent` no
 Docker Hub, público.
 
+### Upgrade do `aegis-agent` para 0.10.0: buffer, `/var/log`, submounts e namespaces do nó
+
+Cinco mudanças, todas sem efeito num release que usa os values padrão, exceto
+onde indicado. Veja os detalhes e o STRIDE em
+`docs/stories/trello-rodada-1220-story.md`.
+
+- **`buffer.type: pvc` e `buffer.hostPath` customizado são recusados.** O chart
+  nunca criou a PVC (e uma só não serve a todos os pods de um DaemonSet), e
+  nenhum template lia `buffer.hostPath`. O buffer fica sempre em
+  `/var/lib/aegis-agent`, no nó. O padrão antigo (`/var/lib/aegis-agent/buffer`),
+  que todo release existente carrega, continua aceito e não muda nada. Remova a
+  chave dos seus values. **Quem usava `buffer.type: pvc`** nunca teve buffer
+  persistente de verdade: o pod não subia sem a PVC. Ajuste o value antes do
+  upgrade.
+- **`/var/log` do nó só é montado com `agent.collectors.logs.enabled: true`.**
+  Só o coletor de logs lê `/host/var/log`. Antes o volume era montado sempre, e
+  como root o agent lia os logs de todos os pods do nó mesmo com o coletor
+  desligado. Com o coletor ligado nada muda.
+- **Mounts do host com `recursiveReadOnly: IfPossible`** (`/host/proc`,
+  `/host/sys`, `/host/var/log`, `/var/log/pods`, `/var/lib/docker/containers`).
+  O `readOnly` do Kubernetes não é recursivo: cgroup2, tracefs, debugfs e
+  configfs continuavam graváveis dentro de `/host/sys`. Com o campo, ficam
+  somente leitura. Exige Kubernetes 1.33 (GA) e runtime com suporte
+  (containerd 2.0 ou mais novo com runc 1.1 ou mais novo; CRI-O 1.30 ou mais
+  novo). Nos clusters 1.31 e 1.32 o campo está atrás de um gate beta ligado por
+  padrão. Onde falta suporte o mount continua somente leitura como antes e o
+  pod sobe; só os submounts continuam graváveis.
+- **`agent.hostPID` e `agent.hostNetwork`, desligados por padrão.** Sem eles o
+  agent mede o pod (5 processos, `eth0` e `lo`), não o nó. Ligados, ele vê os
+  processos e as interfaces do nó. Medido com o uid 61000 sem capabilities no
+  Kubernetes 1.33: nome, linha de comando e estado dos processos de outros
+  usuários são legíveis; `exe`, `environ` e `fd` não, então o processo por trás
+  de cada porta aberta continua desconhecido. **`hostNetwork` tira o pod do
+  alcance da NetworkPolicy** (a do chart inclusive), e o servidor de probe passa
+  a escutar só em `127.0.0.1` (as probes vão para `127.0.0.1`; o scrape do
+  Prometheus por anotação de pod não chega). Exige `health.type: http`. `hostPID`
+  traz as linhas de comando de todos os workloads do nó para o agent: mantenha
+  `redaction_patterns`. Um release a partir do 0.9.0 com `--reuse-values` não traz
+  as chaves, e ausente é falso.
+- **SELinux enforcing:** o relabel dos dois diretórios de estado no nó está
+  descrito na seção do `prepare-state` (0.4.0). Não foi validado num nó real.
+
 ### Upgrade do `aegis-agent` para 0.9.0: label sem valor é recusado
 
 Até o 0.8.0, um label em branco em `matchLabels` passava pelo chart:
@@ -396,7 +438,27 @@ quando o uid muda.
   precisam de uma exceção para esse init, senão nem ele nem o agent sobem.
 - **Limitações:** em nós com SELinux enforcing, ou com o buffer num PVC NFS
   com root squash, o init não consegue mudar o dono, e o pod fica em
-  `Init:Error`.
+  `Init:Error`. No SELinux há um caminho, o relabel dos dois diretórios no nó
+  (próxima seção); o NFS com root squash continua sem saída no modo não
+  privilegiado.
+- **Nós com SELinux enforcing (RHEL, Rocky, Fedora CoreOS):** o container roda
+  como `container_t` e não grava em `var_lib_t`, o rótulo de `/var/lib`. O
+  chart não usa `spc_t` (quase privilegiado) nem muda os caminhos, que são
+  fixos. Rotule os dois diretórios no nó como `container_file_t`, uma vez,
+  antes de instalar:
+
+  ```sh
+  sudo mkdir -p /var/lib/aegis-agent /var/lib/aegis-agent-identity
+  sudo semanage fcontext -a -t container_file_t '/var/lib/aegis-agent(/.*)?'
+  sudo semanage fcontext -a -t container_file_t '/var/lib/aegis-agent-identity(/.*)?'
+  sudo restorecon -Rv /var/lib/aegis-agent /var/lib/aegis-agent-identity
+  ```
+
+  O `semanage fcontext` sobrevive a um relabel do sistema, o `chcon` não. Com
+  o rótulo, o init e o agent gravam como nos outros nós. **Ainda não foi
+  validado num nó com SELinux enforcing** (o teste do chart só confere o
+  render; a rodada de 2026-12-20 não tinha um nó assim). Se o pod ficar em
+  `Init:Error`, o `ausearch -m avc -ts recent` no nó mostra a negação.
 - **Pod Security Admission:** o namespace do agent já precisava do nível
   `privileged` por causa dos hostPath. Isso não muda.
 
