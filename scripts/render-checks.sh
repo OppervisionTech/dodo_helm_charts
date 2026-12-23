@@ -504,6 +504,7 @@ enrollment
 component
 gitSha
 image.tag
+image.digest
 image.pullPolicy
 imagePullSecrets
 resources.requests.cpu
@@ -1114,6 +1115,7 @@ gitSha
 extraAnnotations
 image.repository
 image.tag
+image.digest
 image.pullPolicy
 resources.requests.cpu
 resources.requests.memory
