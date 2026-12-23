@@ -92,8 +92,14 @@ próprio com o enrollment padrão do staging, como o `get.sh`. Sem nenhum dos
 dois Secrets, o chart recusa a instalação: ver "Upgrade do `aegis-agent` para
 0.7.0".
 
-A imagem default (`image.repository`) já aponta para `enzotrevisan9/dodo-agent` no
-Docker Hub, público.
+A imagem default (`image.repository`) é `ghcr.io/oppervisiontech/aegis-agent`, o registry
+da organização, publicado pelo release do `dodo_agent`. Até o chart 0.10.0 o default era
+`enzotrevisan9/dodo-agent` no Docker Hub (conta pessoal); quem instalou com os values padrão
+segue com aquela imagem até fazer `helm upgrade` e passa a receber a do GHCR com o mesmo
+`appVersion`. Para fixar a imagem, use `--set image.digest=sha256:<64 hex>` (digest do índice
+multi-arch, no resumo do job de release e no PR do chart); a referência vira
+`repository:tag@digest`. Para conferir: `docker buildx imagetools inspect
+ghcr.io/oppervisiontech/aegis-agent:<appVersion>`. Cosign ainda não assina a imagem.
 
 ### Upgrade do `aegis-agent` para 0.10.0: buffer, `/var/log`, submounts e namespaces do nó
 

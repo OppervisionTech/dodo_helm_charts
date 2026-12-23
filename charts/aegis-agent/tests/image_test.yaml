@@ -1,0 +1,32 @@
+suite: agent image
+templates:
+  - templates/daemonset.yaml
+  - templates/configmap.yaml
+tests:
+  - it: defaults to the organization registry at the appVersion tag
+    template: templates/daemonset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/oppervisiontech/aegis-agent:0.4.0
+  - it: no longer points at the personal Docker Hub account
+    template: templates/daemonset.yaml
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: enzotrevisan9
+  - it: pins the image by digest when image.digest is set
+    template: templates/daemonset.yaml
+    set:
+      image.digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/oppervisiontech/aegis-agent:0.4.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: refuses a digest that is not sha256 plus 64 lowercase hex
+    template: templates/daemonset.yaml
+    set:
+      image.digest: "latest"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'image\.digest must be sha256'

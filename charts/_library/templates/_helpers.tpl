@@ -591,10 +591,15 @@ aegis.image — Container image reference.
 Parameters (via .Values.image):
   repository
   tag (default: Chart.AppVersion)
+  digest (optional: sha256:<64 hex>, appended as @digest)
   pullPolicy (default: IfNotPresent)
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis.image" -}}
-image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+{{- $digest := .Values.image.digest | default "" | toString -}}
+{{- if and $digest (not (regexMatch "^sha256:[a-f0-9]{64}$" $digest)) -}}
+{{- fail "image.digest must be sha256: followed by 64 lowercase hex digits, or empty" -}}
+{{- end -}}
+image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}{{ if $digest }}@{{ $digest }}{{ end }}"
 imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
 {{- end }}
