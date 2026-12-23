@@ -10,8 +10,13 @@ component: agent
 gitSha: ""
 
 image:
-  repository: enzotrevisan9/dodo-agent
+  # Default: the organization registry, published by the dodo_agent release.
+  # tag is empty = Chart.AppVersion. To pin the image, set digest to the
+  # sha256 of the multi-arch index (printed in the release job summary and in
+  # the chart bump PR); the reference becomes repository:tag@digest.
+  repository: ghcr.io/oppervisiontech/aegis-agent
   tag: ""
+  digest: ""
   pullPolicy: IfNotPresent
 
 resources:
