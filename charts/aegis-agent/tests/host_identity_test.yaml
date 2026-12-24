@@ -278,6 +278,7 @@ tests:
     set:
       gitSha: abc123
       image.tag: "9.9.9"
+      image.digest: ""
       extraAnnotations: {a: b}
       networkPolicy.enabled: false
       serviceAccount.create: false

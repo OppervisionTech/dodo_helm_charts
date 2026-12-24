@@ -96,10 +96,12 @@ A imagem default (`image.repository`) é `ghcr.io/oppervisiontech/aegis-agent`, 
 da organização, publicado pelo release do `dodo_agent`. Até o chart 0.10.0 o default era
 `enzotrevisan9/dodo-agent` no Docker Hub (conta pessoal); quem instalou com os values padrão
 segue com aquela imagem até fazer `helm upgrade` e passa a receber a do GHCR com o mesmo
-`appVersion`. Para fixar a imagem, use `--set image.digest=sha256:<64 hex>` (digest do índice
-multi-arch, no resumo do job de release e no PR do chart); a referência vira
-`repository:tag@digest`. Para conferir: `docker buildx imagetools inspect
-ghcr.io/oppervisiontech/aegis-agent:<appVersion>`. Cosign ainda não assina a imagem.
+`appVersion`. A partir do chart 0.13.0 o default já vem fixado pelo digest do índice multi-arch
+(`image.digest`): o release do `dodo_agent` grava `appVersion` e `digest` no mesmo PR do chart, e a
+referência é `repository:tag@digest`. Se você definir `image.tag` diferente do `appVersion`, defina
+também `image.digest: ""` (ou o digest dessa tag), senão o render falha. Para conferir: `docker
+buildx imagetools inspect ghcr.io/oppervisiontech/aegis-agent:<appVersion>`. Cosign ainda não assina
+a imagem. O release do agent não publica mais no Docker Hub pessoal.
 
 ### Upgrade do `aegis-agent` para 0.10.0: buffer, `/var/log`, submounts e namespaces do nó
 
@@ -431,8 +433,9 @@ quando o uid muda.
 - Roda como root só com `CHOWN` e `DAC_OVERRIDE`, raiz somente leitura, sem
   escalada de privilégio e sem token da ServiceAccount. Monta só os dois
   diretórios de estado. Comando e security context são fixos no template.
-- Imagem: `docker.io/library/busybox:1.38.0`, fixada pelo digest do índice
-  multi-arch (`stateInit.image`). Para espelhar, copie o índice inteiro e
+- Imagem: `ghcr.io/oppervisiontech/busybox:1.38.0`, espelho do `docker.io/library/busybox:1.38.0`
+  (mesmo digest, workflow `mirror-busybox.yml`), fixada pelo digest do índice
+  multi-arch (`stateInit.image`). Para usar outro espelho, copie o índice inteiro e
   mantenha o digest, por exemplo com
   `crane copy docker.io/library/busybox@<digest> <registry>/busybox:1.38.0` ou
   `skopeo copy --all`, e aponte `stateInit.image.repository` para o espelho.

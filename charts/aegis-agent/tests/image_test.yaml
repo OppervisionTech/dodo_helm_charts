@@ -3,18 +3,42 @@ templates:
   - templates/daemonset.yaml
   - templates/configmap.yaml
 tests:
-  - it: defaults to the organization registry at the appVersion tag
+  - it: defaults to the organization registry at the appVersion tag, pinned by digest
     template: templates/daemonset.yaml
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/oppervisiontech/aegis-agent:0.4.0
+          value: ghcr.io/oppervisiontech/aegis-agent:0.4.0@sha256:8dfb328ed000dc5984a4dd2f0414507c9348647a19041bdb65483b047594abea
   - it: no longer points at the personal Docker Hub account
     template: templates/daemonset.yaml
     asserts:
       - notMatchRegex:
           path: spec.template.spec.containers[0].image
           pattern: enzotrevisan9
+  - it: refuses a tag other than the appVersion while the default digest is set
+    template: templates/daemonset.yaml
+    set:
+      image.tag: "0.3.4"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'image\.tag 0\.3\.4 differs from the chart appVersion 0\.4\.0'
+  - it: accepts another tag when the digest is cleared
+    template: templates/daemonset.yaml
+    set:
+      image.tag: "0.3.4"
+      image.digest: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/oppervisiontech/aegis-agent:0.3.4
+  - it: runs unpinned when the digest is cleared and the tag is the default
+    template: templates/daemonset.yaml
+    set:
+      image.digest: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/oppervisiontech/aegis-agent:0.4.0
   - it: pins the image by digest when image.digest is set
     template: templates/daemonset.yaml
     set:
