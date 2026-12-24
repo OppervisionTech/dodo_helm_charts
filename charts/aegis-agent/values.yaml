@@ -11,12 +11,15 @@ gitSha: ""
 
 image:
   # Default: the organization registry, published by the dodo_agent release.
-  # tag is empty = Chart.AppVersion. To pin the image, set digest to the
-  # sha256 of the multi-arch index (printed in the release job summary and in
-  # the chart bump PR); the reference becomes repository:tag@digest.
+  # tag is empty = Chart.AppVersion, and digest is the sha256 of the multi-arch
+  # index of that version: the dodo_agent release writes both in the same chart
+  # bump PR, so the reference is repository:tag@digest and always matches.
+  # If you set a tag other than appVersion, also set digest to "" (or to the
+  # digest of that tag): the render fails otherwise, so a stale digest never
+  # silently overrides your tag.
   repository: ghcr.io/oppervisiontech/aegis-agent
   tag: ""
-  digest: ""
+  digest: "sha256:8dfb328ed000dc5984a4dd2f0414507c9348647a19041bdb65483b047594abea"
   pullPolicy: IfNotPresent
 
 resources:
@@ -93,16 +96,18 @@ containerSecurityContext:
 #   filesystem, no privilege escalation and no service account token. It
 #   mounts only the two state directories. Its command and security context
 #   are fixed in the template.
-# - The image is pinned by the digest of the multi-arch index. To mirror it,
-#   copy the whole index (for example with crane copy or skopeo copy --all)
-#   and keep the digest, or set repository, tag and digest to the mirror.
+# - The image is pinned by the digest of the multi-arch index. The default is
+#   the organization mirror of docker.io/library/busybox (same digest,
+#   .github/workflows/mirror-busybox.yml). To use your own mirror, copy the
+#   whole index (for example with crane copy or skopeo copy --all) and keep
+#   the digest, or set repository, tag and digest to the mirror.
 # - On nodes with SELinux enforcing, or with a buffer PVC on NFS with root
 #   squash, it cannot change the owner, and the pod stays in Init:Error. With
 #   SELinux, label /var/lib/aegis-agent and /var/lib/aegis-agent-identity as
 #   container_file_t on the node first (README, "Nós com SELinux enforcing").
 stateInit:
   image:
-    repository: docker.io/library/busybox
+    repository: ghcr.io/oppervisiontech/busybox
     tag: "1.38.0"
     digest: "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
     pullPolicy: IfNotPresent

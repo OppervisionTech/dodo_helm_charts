@@ -162,7 +162,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].image
-          value: docker.io/library/busybox:1.38.0
+          value: ghcr.io/oppervisiontech/busybox:1.38.0
 
   - it: uses repository@digest when the tag is empty
     template: templates/daemonset.yaml
@@ -171,7 +171,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].image
-          value: docker.io/library/busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          value: ghcr.io/oppervisiontech/busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
 
   # Helm merges a map from the values into the default one, so every key is
   # set here.
