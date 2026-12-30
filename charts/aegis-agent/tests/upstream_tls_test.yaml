@@ -15,7 +15,7 @@ tests:
     asserts:
       - matchRegex: &defaultAddress
           path: data["agent.yaml"]
-          pattern: '(?m)^  address: "grpc\.stg\.dodo\.oppervision\.com\.br:443"$'
+          pattern: '(?m)^  address: "ingest\.dodo\.oppervision\.com\.br:443"$'
         template: templates/configmap.yaml
       - matchRegex: &enrollTls
           path: data["agent.yaml"]
@@ -27,7 +27,7 @@ tests:
         template: templates/configmap.yaml
       - matchRegex: &defaultEnrollment
           path: data["agent.yaml"]
-          pattern: '(?m)^enrollment_endpoint: "https://api\.stg\.dodo\.oppervision\.com\.br/v1/enroll"$'
+          pattern: '(?m)^enrollment_endpoint: "https://api\.dodo\.oppervision\.com\.br/v1/enroll"$'
         template: templates/configmap.yaml
       # The exact element: secretKeyRef without optional.
       - contains: &apiKeyEnv
@@ -1052,11 +1052,29 @@ tests:
       - failedTemplate:
           errorPattern: 'agent\.ingestorEndpoint "::ffff:127\.0\.0\.1:50051" needs TLS: set apiKey\.secretName .* or tls\.secretName\.'
 
-  # AC9: the environment values files
-  - it: renders TLS with the staging values
+  # AC9: the environment values files. Production uses the defaults;
+  # staging passes its own pair (HU-agent-producao).
+  - it: renders TLS with the staging values and the staging pair
     values:
       - ../values-staging.yaml
-    asserts: &envAsserts
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^  address: "grpc\.dodo-stg\.oppervision\.com\.br:443"$'
+        template: templates/configmap.yaml
+      - matchRegex: *enrollTls
+        template: templates/configmap.yaml
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://api\.dodo-stg\.oppervision\.com\.br/v1/enroll"$'
+        template: templates/configmap.yaml
+      - contains: *apiKeyEnv
+        template: templates/daemonset.yaml
+
+  - it: renders TLS with the prod values and the production pair
+    values:
+      - ../values-prod.yaml
+    asserts:
       - matchRegex: *defaultAddress
         template: templates/configmap.yaml
       - matchRegex: *enrollTls
@@ -1066,7 +1084,23 @@ tests:
       - contains: *apiKeyEnv
         template: templates/daemonset.yaml
 
-  - it: renders TLS with the prod values
-    values:
-      - ../values-prod.yaml
-    asserts: *envAsserts
+  # HU-agent-producao: --reuse-values from chart 0.13.0 or older brings back
+  # the old staging enrollment default; with another endpoint it is refused
+  # like the current default.
+  - it: refuses the old staging enrollment default with another endpoint
+    template: templates/daemonset.yaml
+    set:
+      enrollment.endpoint: https://api.stg.dodo.oppervision.com.br/v1/enroll
+    asserts:
+      - failedTemplate:
+          errorPattern: 'agent\.ingestorEndpoint "ingest\.dodo\.oppervision\.com\.br:443" is not the default endpoint, but enrollment\.endpoint is still the default one \(https://api\.stg\.dodo\.oppervision\.com\.br/v1/enroll\)'
+
+  - it: keeps the old staging pair when both are passed
+    set:
+      agent.ingestorEndpoint: grpc.stg.dodo.oppervision.com.br:443
+      enrollment.endpoint: https://api.stg.dodo.oppervision.com.br/v1/enroll
+    asserts:
+      - matchRegex:
+          path: data["agent.yaml"]
+          pattern: '(?m)^enrollment_endpoint: "https://api\.stg\.dodo\.oppervision\.com\.br/v1/enroll"$'
+        template: templates/configmap.yaml

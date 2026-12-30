@@ -78,17 +78,21 @@ unset DODO_API_KEY
 
 helm install aegis-agent oci://ghcr.io/oppervisiontech/charts/aegis-agent \
   --version <versão> --namespace aegis-agent \
-  --set agent.ingestorEndpoint=grpc.stg.dodo.oppervision.com.br:443 \
+  --set agent.ingestorEndpoint=ingest.dodo.oppervision.com.br:443 \
   --set apiKey.secretName=aegis-agent-credentials \
-  --set enrollment.endpoint=https://api.stg.dodo.oppervision.com.br/v1/enroll
+  --set enrollment.endpoint=https://api.dodo.oppervision.com.br/v1/enroll
 ```
 
-Os três values acima são também os padrões do chart (o endpoint do staging,
-enquanto a produção não existe). Com um certificado próprio em vez do
+Os três values acima são também os padrões do chart (produção, a partir do
+0.14.0). O staging do time passa o próprio par:
+`agent.ingestorEndpoint=grpc.dodo-stg.oppervision.com.br:443` e
+`enrollment.endpoint=https://api.dodo-stg.oppervision.com.br/v1/enroll`
+(é o que o `values-staging.yaml` faz). Com um certificado próprio em vez do
 self-enrollment, acrescente `--set tls.secretName=<seu-secret-mtls>` (chaves
 `ca.crt`, `tls.crt` e `tls.key`). Com outro `agent.ingestorEndpoint`, passe
 sempre o `enrollment.endpoint` do mesmo ambiente: o chart recusa um endpoint
-próprio com o enrollment padrão do staging, como o `get.sh`. Sem nenhum dos
+próprio com o enrollment padrão (e com o padrão antigo do staging, que o
+`--reuse-values` de um chart até 0.13.0 traz de volta), como o `get.sh`. Sem nenhum dos
 dois Secrets, o chart recusa a instalação: ver "Upgrade do `aegis-agent` para
 0.7.0".
 
@@ -239,11 +243,11 @@ mais novo recusa texto puro fora de loopback, e o pod ficava em CrashLoop com
 A partir do 0.7.0:
 
 - **O padrão é o mesmo do `get.sh --mode k8s`:** `agent.ingestorEndpoint`
-  `grpc.stg.dodo.oppervision.com.br:443`, self-enrollment com o Secret
+  `ingest.dodo.oppervision.com.br:443`, self-enrollment com o Secret
   `aegis-agent-credentials` (chave `api-key`) e `enrollment.endpoint`
-  `https://api.stg.dodo.oppervision.com.br/v1/enroll`. Enquanto a produção não
-  existe, os dois endpoints são os do staging; a US de produção troca os
-  padrões do chart, do `get.sh` e do agent juntos.
+  `https://api.dodo.oppervision.com.br/v1/enroll`. Até o chart 0.13.0 os dois
+  eram os do staging; a partir do 0.14.0 são os de produção, iguais aos do
+  `get.sh` e do agent (HU-agent-producao).
 - **Crie o Secret antes do `helm install` ou `upgrade`.** Sem ele, o pod fica
   em `CreateContainerConfigError` ("secret \"aegis-agent-credentials\" not
   found") e nada é enviado.
@@ -256,8 +260,8 @@ A partir do 0.7.0:
   antes passavam sem TLS, agora precisam de um dos dois Secrets.
 - **Endpoint próprio pede o enrollment do mesmo ambiente.** No
   self-enrollment, um `agent.ingestorEndpoint` diferente do padrão com o
-  `enrollment.endpoint` padrão é recusado: a API key iria para o enrollment
-  do staging, como o `get.sh` também recusa.
+  `enrollment.endpoint` padrão é recusado: a API key iria para um enrollment
+  que o operador não escolheu, como o `get.sh` também recusa.
 - **O chart também recusa no render:**
   - endpoint com esquema (`https://`), `@`, `/` ou espaço, ou sem porta de 1 a
     65535; o userinfo (até o último `@`) sai como `***` na mensagem;

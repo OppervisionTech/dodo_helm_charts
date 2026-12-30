@@ -658,13 +658,13 @@ expect_fail "agent: --set-string agent.collectors=x is refused by the chart" aeg
   --set-string agent.collectors=x
 echo "--- aegis-agent: upstream TLS, nulls and types from --set (HU314)"
 NEEDS_TLS='needs TLS: set apiKey\.secretName \(self-enrollment; the default is aegis-agent-credentials\) or tls\.secretName\. The agent \(0\.3\.0 or newer\) refuses plaintext outside loopback\. Upgrading with --reuse-values from chart 0\.6\.0 or older brings back the old empty defaults: use --reset-then-reuse-values \(Helm 3\.14\+\), and if the agent talks to an in-cluster ingestor, also set agent\.ingestorEndpoint \(and enrollment\.endpoint, for self-enrollment\): the new default is the public endpoint\.'
-PAIR='is not the default endpoint, but enrollment\.endpoint is still the default one \(https://api\.stg\.dodo\.oppervision\.com\.br/v1/enroll\), where the agent would send the API key\. Pass the enrollment endpoint of your environment too: --set enrollment\.endpoint=https://<host>/v1/enroll'
+PAIR='is not the default endpoint, but enrollment\.endpoint is still the default one \(https://api\.dodo\.oppervision\.com\.br/v1/enroll\), where the agent would send the API key\. Pass the enrollment endpoint of your environment too: --set enrollment\.endpoint=https://<host>/v1/enroll'
 MAP='must be a map \(with secretName\), got'
 NAME='is not a usable Secret name'
 PORT='agent\.port must be an integer from 1 to 65535'
 HTTPS='enrollment\.endpoint must be an https:// URL'
 expect_fail "agent: null Secrets are empty, so the default endpoint needs TLS" aegis-agent \
-  "agent\\.ingestorEndpoint \"grpc\\.stg\\.dodo\\.oppervision\\.com\\.br:443\" ${NEEDS_TLS}" "" \
+  "agent\\.ingestorEndpoint \"ingest\\.dodo\\.oppervision\\.com\\.br:443\" ${NEEDS_TLS}" "" \
   --set tls.secretName=null --set apiKey.secretName=null
 expect_fail "agent: a null endpoint is refused by name" aegis-agent \
   'agent\.ingestorEndpoint must be a string \(host:port\), got null' "" \

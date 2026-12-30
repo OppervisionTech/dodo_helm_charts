@@ -352,17 +352,20 @@ other combination fails the render instead of a pod in CrashLoop.
   hostNetwork, so loopback never leaves the pod.
 - In the self-enrollment mode, enrollment.endpoint must be https:// with a
   host and without '@' or spaces: the agent sends the API key there. With an endpoint other than the default,
-  the default (staging) enrollment endpoint is refused: the API key would
+  the default (production) enrollment endpoint is refused: the API key would
   go to a host the operator did not choose. get.sh refuses the same case
-  (derive_enrollment_endpoint). The two defaults below match values.yaml
-  and get.sh; the production US changes them together.
+  (derive_enrollment_endpoint). The two defaults below match values.yaml,
+  get.sh and the agent binary (HU-agent-producao). The old staging default
+  (charts up to 0.13.0), which --reuse-values can bring back, is refused
+  the same way with any endpoint other than its own.
 Messages name the values and print only the ingestor endpoint, with any
 userinfo (up to the last '@') masked as ***.
 ----------------------------------------------------------------------
 */}}
 {{- define "aegis-agent.upstream" -}}
-{{- $defaultEndpoint := "grpc.stg.dodo.oppervision.com.br:443" -}}
-{{- $defaultEnrollment := "https://api.stg.dodo.oppervision.com.br/v1/enroll" -}}
+{{- $defaultEndpoint := "ingest.dodo.oppervision.com.br:443" -}}
+{{- $defaultEnrollment := "https://api.dodo.oppervision.com.br/v1/enroll" -}}
+{{- $knownPairs := dict $defaultEnrollment $defaultEndpoint "https://api.stg.dodo.oppervision.com.br/v1/enroll" "grpc.stg.dodo.oppervision.com.br:443" -}}
 {{- $reuse := "Upgrading with --reuse-values from chart 0.6.0 or older brings back the old empty defaults: use --reset-then-reuse-values (Helm 3.14+), and if the agent talks to an in-cluster ingestor, also set agent.ingestorEndpoint (and enrollment.endpoint, for self-enrollment): the new default is the public endpoint." -}}
 {{- $ep := .Values.agent.ingestorEndpoint -}}
 {{- if kindIs "invalid" $ep -}}
@@ -375,7 +378,7 @@ userinfo (up to the last '@') masked as ***.
 {{- $host := trimSuffix $port $ep -}}
 {{- $portNum := trimPrefix ":" $port | atoi -}}
 {{- if or (eq $port "") (eq $host "") (regexMatch `[@/[:space:]]` $ep) (lt $portNum 1) (gt $portNum 65535) -}}
-{{- fail (printf "agent.ingestorEndpoint %q must be host:port, without a scheme, '@', '/' or spaces and with a port from 1 to 65535 (for example grpc.stg.dodo.oppervision.com.br:443)" $shown) -}}
+{{- fail (printf "agent.ingestorEndpoint %q must be host:port, without a scheme, '@', '/' or spaces and with a port from 1 to 65535 (for example ingest.dodo.oppervision.com.br:443)" $shown) -}}
 {{- end -}}
 {{- range $key := list "tls" "apiKey" -}}
 {{- $m := index $.Values $key -}}
@@ -413,8 +416,8 @@ static
 {{- if not (and (kindIs "string" $enroll) (regexMatch `^https://[^@/[:space:]]+(/[^@[:space:]]*)?$` $enroll)) -}}
 {{- fail "enrollment.endpoint must be an https:// URL with a host and without '@' or spaces in the self-enrollment mode (apiKey.secretName set, tls.secretName empty): the agent sends the API key there and refuses anything else" -}}
 {{- end -}}
-{{- if and (ne $ep $defaultEndpoint) (eq $enroll $defaultEnrollment) -}}
-{{- fail (printf "agent.ingestorEndpoint %q is not the default endpoint, but enrollment.endpoint is still the default one (%s), where the agent would send the API key. Pass the enrollment endpoint of your environment too: --set enrollment.endpoint=https://<host>/v1/enroll (get.sh asks for --enrollment-endpoint in the same case). %s" $shown $defaultEnrollment $reuse) -}}
+{{- if and (hasKey $knownPairs $enroll) (ne $ep (get $knownPairs $enroll)) -}}
+{{- fail (printf "agent.ingestorEndpoint %q is not the default endpoint, but enrollment.endpoint is still the default one (%s), where the agent would send the API key. Pass the enrollment endpoint of your environment too: --set enrollment.endpoint=https://<host>/v1/enroll (get.sh asks for --enrollment-endpoint in the same case). %s" $shown $enroll $reuse) -}}
 {{- end -}}
 enroll
 {{- else -}}
