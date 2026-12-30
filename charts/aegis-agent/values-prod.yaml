@@ -6,10 +6,9 @@
 # Secret aegis-agent-credentials (padrão) ou certificado próprio em
 # tls.secretName.
 #
-# A produção ainda não existe (ADR pendente): o endpoint do ingestor e o do
-# enrollment vêm do values.yaml e apontam para o staging até a US de produção,
-# que troca os dois juntos (um par trocado faria o enrollment numa CA e a
-# conexão em outra).
+# O endpoint do ingestor e o do enrollment vêm do values.yaml, que aponta para
+# produção (HU-agent-producao). Os dois mudam sempre juntos: um par trocado
+# faria o enrollment numa CA e a conexão em outra.
 # =============================================================================
 
 resources:

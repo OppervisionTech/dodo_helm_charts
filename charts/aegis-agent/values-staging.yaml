@@ -13,9 +13,14 @@ resources:
     cpu: 200m
     memory: 256Mi
 
-# Os endpoints do ingestor e do enrollment vêm do values.yaml (os do staging),
-# com self-enrollment pelo Secret aegis-agent-credentials.
+# O values.yaml aponta para produção (HU-agent-producao). O staging passa o
+# próprio par, os dois juntos, com self-enrollment pelo Secret
+# aegis-agent-credentials.
+enrollment:
+  endpoint: "https://api.dodo-stg.oppervision.com.br/v1/enroll"
+
 agent:
+  ingestorEndpoint: "grpc.dodo-stg.oppervision.com.br:443"
   collectionInterval: 30s
   # Privileged required: host /proc, /sys access + write agent_id/buffer to hostPath
   privileged: true

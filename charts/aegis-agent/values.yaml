@@ -142,11 +142,11 @@ agent:
       mountDockerContainers: false
       paths: "/host/var/log/containers/*.log"
       maxLinesPerSec: 5000
-  # host:port of the ingestor, no scheme. The default is the public endpoint
-  # get.sh --mode k8s installs (the staging one until production exists),
-  # always over TLS: see tls and apiKey below. An in-cluster ingestor needs
-  # its own endpoint here and TLS too.
-  ingestorEndpoint: "grpc.stg.dodo.oppervision.com.br:443"
+  # host:port of the ingestor, no scheme. The default is the production
+  # endpoint get.sh --mode k8s installs, always over TLS: see tls and apiKey
+  # below. Staging and in-cluster ingestors need their own endpoint here
+  # (and enrollment.endpoint), and TLS too.
+  ingestorEndpoint: "ingest.dodo.oppervision.com.br:443"
   bufferPath: /var/lib/aegis-agent/buffer
   bufferMaxSize: 512Mi
   logging:
@@ -229,9 +229,9 @@ workflows:
 # apiKey.secretName is set (the default); see tls.secretName above for the
 # static fallback. Pairs with agent.ingestorEndpoint: change both together.
 # The chart refuses another agent.ingestorEndpoint with this default, which
-# would send the API key to the staging enrollment (get.sh refuses it too).
+# would send the API key to the production enrollment (get.sh refuses it too).
 enrollment:
-  endpoint: "https://api.stg.dodo.oppervision.com.br/v1/enroll"
+  endpoint: "https://api.dodo.oppervision.com.br/v1/enroll"
 
 # Coexistence:
 #   tls.secretName set              -> static secret, no enrollment (unchanged legacy behavior)
